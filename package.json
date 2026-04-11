@@ -5,8 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js",
-    "install": "npm install"
+    "dev": "nodemon server.js"
   },
   "dependencies": {
     "docx": "^9.6.1",

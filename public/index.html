@@ -237,31 +237,34 @@ initFirebase();
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --red: #C8232C;
-  --red-dark: #8C1D23;
-  --red-glow: rgba(200,35,44,0.25);
-  --bg: #0e0e10;
-  --bg2: #18181b;
-  --bg3: #232328;
-  --bg4: #2d2d33;
-  --border: rgba(255,255,255,0.06);
-  --border2: rgba(255,255,255,0.11);
-  --text: #f0f0f2;
-  --text2: #8a8a9a;
-  --text3: #5a5a6a;
-  --r: 16px;
-  --rs: 10px;
-  --font: 'DM Sans', sans-serif;
+  --red: #ff3b3b;
+  --red-dark: #cc0000;
+  --red-glow: rgba(255, 59, 59, 0.3);
+  --bg: #030303;
+  --bg-gradient: radial-gradient(circle at 50% -20%, #201010, #030303);
+  --card-bg: rgba(255, 255, 255, 0.03);
+  --card-hover: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-active: rgba(255, 59, 59, 0.4);
+  --text: #ffffff;
+  --text-dim: #a1a1aa;
+  --text-dark: #71717a;
+  --font: 'DM Sans', system-ui, -apple-system, sans-serif;
   --font-brand: 'Syne', sans-serif;
+  --shadow: 0 10px 30px -10px rgba(0,0,0,0.5);
+  --glass: backdrop-filter: blur(16px) saturate(180%);
 }
 
 html, body {
-  margin: 0 !important;
-  padding: 0 !important;
-  background: var(--bg) !important;
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  background: var(--bg-gradient);
+  min-height: 100vh;
   font-family: var(--font);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 /* FULLSCREEN TAKEOVER — funciona dentro de qualquer plataforma */
@@ -606,26 +609,34 @@ html, body {
 .link-card {
   display: flex;
   align-items: center;
-  gap: 13px;
-  background: rgba(255, 255, 255, 0.03);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  gap: 16px;
+  background: var(--card-bg);
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
   border: 1px solid var(--border);
-  box-shadow: inset 0 1px 1px rgba(255,255,255,0.03), 0 4px 12px rgba(0,0,0,0.1);
-  border-radius: 20px;
-  padding: 13px 15px;
+  border-radius: 24px;
+  padding: 16px 20px;
   text-decoration: none;
   color: var(--text);
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+  transition: all 0.4s cubic-bezier(0.23, 1, 0.32, 1);
   position: relative;
   overflow: hidden;
+  box-shadow: var(--shadow);
+}
+
+.link-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(255,255,255,0.05) 0%, transparent 100%);
+  pointer-events: none;
 }
 
 .link-card:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.15);
-  transform: translateY(-3px) scale(1.01);
-  box-shadow: inset 0 1px 1px rgba(255,255,255,0.08), 0 8px 24px rgba(0,0,0,0.3);
+  background: var(--card-hover);
+  border-color: var(--border-active);
+  transform: translateY(-4px) scale(1.02);
+  box-shadow: 0 20px 40px -15px rgba(0,0,0,0.6), 0 0 20px -5px var(--red-glow);
 }
 
 .link-icon {
