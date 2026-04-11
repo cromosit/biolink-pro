@@ -1,0 +1,29 @@
+{
+  "name": "biolink-pro",
+  "version": "1.0.0",
+  "description": "Pagina Link na Bio gerenciavel — CROMOS IT",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "install": "npm install"
+  },
+  "dependencies": {
+    "docx": "^9.6.1",
+    "express": "^4.18.2"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "biolink",
+    "instagram",
+    "cromos-it",
+    "link-bio"
+  ],
+  "author": "CROMOS IT",
+  "license": "UNLICENSED"
+}

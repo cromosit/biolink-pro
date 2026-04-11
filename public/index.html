@@ -1,0 +1,2909 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CROMOS IT · Bio</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=Syne:wght@700;800;900&display=swap" rel="stylesheet">
+<!-- Firebase SDK -->
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import { getAuth, signInWithPopup, signInWithEmailAndPassword, GoogleAuthProvider, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import { getFirestore, doc, setDoc, getDoc, onSnapshot, deleteDoc } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+
+// ══════════════════════════════════════════════════
+//  CONFIGURAÇÃO DO FIREBASE - BIOLINK-3EEA7
+// ══════════════════════════════════════════════════
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCPUd-QqdjtXMxud3zIBQV0inqS98b4o1g",
+  authDomain: "biolink-3eea7.firebaseapp.com",
+  projectId: "biolink-3eea7",
+  storageBucket: "biolink-3eea7.firebasestorage.app",
+  messagingSenderId: "1025294408704",
+  appId: "1:1025294408704:web:b7ba46d80586bd9c3f4ce5"
+};
+
+// Emails autorizados como admin
+const ADMIN_EMAILS = [
+  'treinamentos@cromosit.com.br', // CROMOS IT
+  'samuell.betim@gmail.com',      // Samuel (Legacy/Typo)
+  'samuel.betim@gmail.com',       // Samuel Correto
+];
+
+// ══════════════════════════════════════════════════
+
+let app, auth, db, googleProvider, currentUser = null;
+let firebaseReady = false;
+let firestoreListener = null;
+
+function initFirebase() {
+  try {
+    app = initializeApp(FIREBASE_CONFIG);
+    auth = getAuth(app);
+    db   = getFirestore(app);
+    googleProvider = new GoogleAuthProvider();
+    firebaseReady = true;
+
+    // ─── EXPOR FUNÇÕES DO FIREBASE PARA O SCRIPT GLOBAL ───
+    window._db          = db;
+    window._fsGetDoc    = getDoc;
+    window._fsDoc       = doc;
+    window._fsSetDoc    = setDoc;
+    window._fsDeleteDoc = deleteDoc;
+    window._fsOnSnapshot = onSnapshot;
+    window._adminEmails = ADMIN_EMAILS;
+
+    // ─── CARREGAR DADOS PÚBLICOS PARA TODOS OS VISITANTES ───
+    // Não requer login — qualquer pessoa que abrir a página vê os dados salvos
+    (async () => {
+      try {
+        const tid = getTenantId();
+        const snap = await getDoc(doc(db, 'biolink', tid));
+        if (snap.exists()) {
+          const data = snap.data();
+          if (window.applyData) window.applyData(data);
+          try { localStorage.setItem(getStorageKey(), JSON.stringify(data)); } catch(e) {}
+          console.log('[BioLink] Dados públicos carregados da nuvem ✅', tid);
+        }
+      } catch(e) {
+        console.warn('[BioLink] Erro ao carregar dados públicos:', e);
+      }
+    })();
+
+    onAuthStateChanged(auth, async (user) => {
+      currentUser = user;
+      window._currentUser = user;
+      const isAdm = user && ADMIN_EMAILS.includes(user.email);
+      updateAdminUI(isAdm, user);
+
+      if (isAdm && db) {
+        // Admin logou: carregar dados da nuvem e ativar listener em tempo real
+        await loadFromFirestore();
+        startFirestoreListener();
+        showToast('Bem-vindo, ' + (user.displayName || user.email) + '!');
+      } else if (!user && firestoreListener) {
+        firestoreListener();
+        firestoreListener = null;
+      }
+    });
+  } catch(e) {
+    console.warn('Firebase não configurado ainda. Usando modo demo.');
+    window.DEMO_MODE = true;
+  }
+}
+
+window.loginWithGoogle = async function() {
+  if (!firebaseReady) { enterDemoMode(); return; }
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    closeAuthModal();
+    showToast('Bem-vindo, ' + result.user.displayName + '!');
+  } catch(e) {
+    showToast('Erro ao entrar com Google: ' + e.message);
+  }
+};
+
+window.loginWithEmail = async function() {
+  if (!firebaseReady) { enterDemoMode(); return; }
+  const email = document.getElementById('authEmail').value.trim();
+  const pass  = document.getElementById('authPass').value;
+  if (!email || !pass) { showAuthError('Preencha email e senha'); return; }
+  
+  const btn = document.querySelector('.btn-email-login');
+  const oldText = btn.textContent;
+  btn.textContent = 'Carregando...';
+  btn.style.opacity = '0.6';
+  
+  try {
+    await signInWithEmailAndPassword(auth, email, pass);
+    closeAuthModal();
+    showToast('Login realizado!');
+  } catch(e) {
+    let msg = 'Email ou senha incorretos';
+    if (e.code === 'auth/user-not-found') msg = 'Email não encontrado';
+    else if (e.code === 'auth/wrong-password') msg = 'Senha incorreta';
+    showAuthError(msg);
+  } finally {
+    btn.textContent = oldText;
+    btn.style.opacity = '1';
+  }
+};
+
+window.doSignOut = async function() {
+  if (!firebaseReady) { exitDemoMode(); return; }
+  try { await signOut(auth); showToast('Sessão encerrada'); } catch(e) {}
+};
+
+function updateAdminUI(isAdmin, user) {
+  const root = document.getElementById('bio-root');
+  if (isAdmin) {
+    root.classList.add('is-admin');
+    document.getElementById('fab-icon-user').style.display = 'none';
+    document.getElementById('fab-icon-admin').style.display = 'block';
+    if (user) {
+      document.getElementById('admin-name').textContent = user.displayName || user.email;
+      if (user.photoURL) document.getElementById('admin-photo').src = user.photoURL;
+    }
+  } else {
+    root.classList.remove('is-admin');
+    document.getElementById('fab-icon-user').style.display = 'block';
+    document.getElementById('fab-icon-admin').style.display = 'none';
+  }
+}
+
+// MODO DEMO (sem Firebase configurado)
+function enterDemoMode() {
+  window.DEMO_MODE = true;
+  updateAdminUI(true, { displayName: 'Admin Demo', email: 'demo@cromosit.com.br', photoURL: null });
+  closeAuthModal();
+  showToast('Modo demo ativo — configure o Firebase para produção');
+}
+function exitDemoMode() {
+  window.DEMO_MODE = false;
+  updateAdminUI(false, null);
+  showToast('Sessão encerrada');
+}
+
+// ════════════════════════════════════════════════════════════
+//  MARKETING & SALES FUNNEL (LEAD CAPTURA)
+// ════════════════════════════════════════════════════════════
+window.submitLead = async function(btn) {
+  const nome = document.getElementById('leadNome').value.trim();
+  const empresa = document.getElementById('leadEmpresa').value.trim();
+  const username = document.getElementById('leadUsername').value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const email = document.getElementById('leadEmail').value.trim();
+  const phone = document.getElementById('leadPhone').value.trim();
+  const faturamento = document.getElementById('leadFaturamento').value;
+  const prazo = document.getElementById('leadPrazo').value;
+
+  if (!nome || !empresa || !username || !email || !phone || !faturamento || !prazo) {
+    showToast('Por favor, preencha todos os campos.');
+    return;
+  }
+
+  const oldText = btn.textContent;
+  btn.textContent = 'Enviando Dados...';
+  btn.style.opacity = '0.5';
+  btn.style.pointerEvents = 'none';
+
+  try {
+    const leadId = Date.now().toString();
+    const leadData = {
+      nome, empresa, username, email, phone, faturamento, prazo,
+      origem_tenant: getTenantId(),
+      data_cadastro: new Date().toISOString()
+    };
+    
+    if (window._db) {
+      await window._fsSetDoc(window._fsDoc(window._db, 'leads', leadId), leadData);
+      
+      // ESTRATÉGIA B2B ("Tripwire WhatsApp Local")
+      // Após encriptar no banco do Firebase, abrimos a conversa ativa de venda no celular do Lead.
+      const wppMsg = `*🚀 NOVO LEAD B2B - BIOLINK PRO* %0A%0A`
+                   + `*Nome:* ${nome}%0A`
+                   + `*Empresa:* ${empresa}%0A`
+                   + `*Faturamento:* ${faturamento}%0A`
+                   + `*Prazo do Projeto:* ${prazo}%0A`
+                   + `*E-mail:* ${email}%0A`
+                   + `*Link Desejado:* bio.cromosit.com/${username}`;
+                   
+      showToast('Cadastro protegido! Redirecionando para o seu Especialista...');
+      setTimeout(() => {
+        window.open(`https://wa.me/5541991719998?text=${wppMsg}`, '_blank');
+        closeModal('leadModal');
+      }, 1800);
+      
+    } else {
+      showToast('Modo de demonstração - Dados não foram para a nuvem.');
+      setTimeout(() => closeModal('leadModal'), 2000);
+    }
+  } catch (e) {
+    console.error('[BioLink] Erro no Lead:', e);
+    showToast('Erro ao enviar. Tente novamente mais tarde.');
+  } finally {
+    btn.textContent = oldText;
+    btn.style.opacity = '1';
+    btn.style.pointerEvents = 'auto';
+  }
+}
+
+// Inicializa a aplicação
+initFirebase();
+</script>
+<style>
+/* ════════════════════════════════════════
+   RESET & VARIABLES
+════════════════════════════════════════ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --red: #C8232C;
+  --red-dark: #8C1D23;
+  --red-glow: rgba(200,35,44,0.25);
+  --bg: #0e0e10;
+  --bg2: #18181b;
+  --bg3: #232328;
+  --bg4: #2d2d33;
+  --border: rgba(255,255,255,0.06);
+  --border2: rgba(255,255,255,0.11);
+  --text: #f0f0f2;
+  --text2: #8a8a9a;
+  --text3: #5a5a6a;
+  --r: 16px;
+  --rs: 10px;
+  --font: 'DM Sans', sans-serif;
+  --font-brand: 'Syne', sans-serif;
+}
+
+html, body {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: var(--bg) !important;
+  font-family: var(--font);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* FULLSCREEN TAKEOVER — funciona dentro de qualquer plataforma */
+#bio-root {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 99999 !important;
+  background: var(--bg) !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  display: flex !important;
+  justify-content: center !important;
+}
+
+.page {
+  width: 100%;
+  max-width: 480px;
+  padding: 44px 18px 120px;
+}
+
+/* ════════════════════════════════════════
+   HEADER
+════════════════════════════════════════ */
+.header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 36px;
+}
+
+.avatar-wrap {
+  position: relative;
+  width: 90px;
+  height: 90px;
+}
+
+.avatar-ring {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 10%, var(--red) 50%, transparent 90%);
+  animation: spin 2.5s linear infinite;
+  opacity: 0.8;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.avatar-inner {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--bg2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+  overflow: hidden;
+  box-shadow: inset 0 2px 4px rgba(0,0,0,0.5);
+}
+
+.avatar-inner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+/* botão upload avatar — só admin */
+.avatar-upload-btn {
+  display: none;
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  z-index: 10;
+  width: 28px;
+  height: 28px;
+  background: var(--red);
+  border-radius: 50%;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border: 2.5px solid var(--bg);
+  transition: transform .15s, background .15s;
+}
+
+.avatar-upload-btn:hover { transform: scale(1.1); background: #a81c24; }
+#avatarFile { display: none; }
+
+.brand {
+  font-family: var(--font-brand);
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: -1px;
+  color: var(--text);
+  line-height: 1;
+}
+
+.brand span { color: var(--red); }
+
+/* bio inline edit */
+.bio-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: background .15s, border-color .15s;
+  cursor: default;
+}
+
+.bio-text {
+  font-size: 13.5px;
+  color: var(--text2);
+  text-align: center;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
+.bio-edit-hint {
+  font-size: 12px;
+  color: var(--text3);
+  opacity: 0;
+  transition: opacity .15s;
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+#bioEditArea {
+  display: none;
+  width: 100%;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#bioEditArea textarea {
+  width: 100%;
+  background: var(--bg3);
+  border: 1px solid var(--red);
+  border-radius: var(--rs);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  padding: 10px 12px;
+  outline: none;
+  resize: none;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.bio-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* brand edit */
+.brand-wrap { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 8px; border: 1px solid transparent; transition: background .15s; cursor: default; }
+#bio-root.is-admin .brand-wrap { cursor: pointer; }
+#bio-root.is-admin .brand-wrap:hover { background: var(--bg3); border-color: var(--border2); }
+#bio-root.is-admin .brand-wrap:hover .bio-edit-hint { opacity: 1; }
+.brand-inp { width: 110px; background: var(--bg3); border: 1px solid var(--red); border-radius: 8px; color: var(--text); padding: 8px; outline: none; text-align: center; }
+
+.bio-counter {
+  font-size: 11px;
+  color: var(--text3);
+  margin-right: auto;
+}
+
+/* badge */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 40px;
+  letter-spacing: .3px;
+  transition: opacity .15s;
+  cursor: default;
+  border: 1px solid var(--bdg-bdr, rgba(200,35,44,0.3));
+  background: var(--bdg-bg, rgba(200,35,44,0.12));
+  color: var(--bdg-col, #f08088);
+}
+
+.badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bdg-dot, #C8232C);
+  flex-shrink: 0;
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .4; transform: scale(.75); }
+}
+
+/* admin hint */
+.admin-hint-bar {
+  display: none;
+  font-size: 10px;
+  color: var(--text3);
+  text-align: center;
+  padding: 4px 12px;
+  background: rgba(200,35,44,0.07);
+  border: 1px solid rgba(200,35,44,0.15);
+  border-radius: 40px;
+  letter-spacing: .3px;
+}
+
+/* ════════════════════════════════════════
+   ADMIN STATES — tudo controlado por classe
+════════════════════════════════════════ */
+
+/* elementos só visíveis para admin */
+.admin-only { display: none !important; }
+
+#bio-root.is-admin .admin-only {
+  display: flex !important;
+}
+
+#bio-root.is-admin .admin-only-block {
+  display: block !important;
+}
+
+#bio-root.is-admin .admin-hint-bar {
+  display: block;
+}
+
+#bio-root.is-admin .bio-wrap {
+  cursor: pointer;
+}
+
+#bio-root.is-admin .bio-wrap:hover {
+  background: var(--bg3);
+  border-color: var(--border2);
+}
+
+#bio-root.is-admin .bio-wrap:hover .bio-edit-hint {
+  opacity: 1;
+}
+
+#bio-root.is-admin .badge {
+  cursor: pointer;
+}
+
+#bio-root.is-admin .badge:hover {
+  opacity: .8;
+}
+
+#bio-root.is-admin .avatar-upload-btn {
+  display: flex;
+}
+
+/* ════════════════════════════════════════
+   DIVIDER / SECTION
+════════════════════════════════════════ */
+.divider {
+  height: 1px;
+  background: var(--border);
+  margin: 0 0 28px;
+}
+
+.sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+/* marca d'agua */
+.watermark-link { text-align: center; margin: 30px 0 10px; }
+.watermark-link a {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 8px 18px; border-radius: 40px; 
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border2); color: var(--text2);
+  font-size: 11px; text-decoration: none; 
+  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.03);
+}
+.watermark-link a:hover { 
+  transform: translateY(-2px); 
+  border-color: rgba(200,35,44,0.4); 
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text); 
+  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+.watermark-link b { color: var(--red); font-weight: 700; }
+
+.section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  color: var(--text3);
+}
+
+.add-btn {
+  display: none !important;
+  align-items: center;
+  gap: 5px;
+  background: rgba(255,255,255,0.04);
+  backdrop-filter: blur(4px);
+  border: 1px solid rgba(255,255,255,0.1);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 40px;
+  cursor: pointer;
+  transition: all 0.25s cubic-bezier(0.25, 0.8, 0.25, 1);
+  letter-spacing: .3px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.05);
+}
+
+.add-btn:hover { 
+  background: rgba(255,255,255,0.1); 
+  border-color: rgba(255,255,255,0.2);
+  transform: translateY(-1px);
+}
+
+#bio-root.is-admin .add-btn {
+  display: inline-flex !important;
+}
+
+/* ════════════════════════════════════════
+   LINKS
+════════════════════════════════════════ */
+.links-section { margin-bottom: 28px; }
+.links-list { display: flex; flex-direction: column; gap: 8px; }
+
+.link-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  background: rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,0.03), 0 4px 12px rgba(0,0,0,0.1);
+  border-radius: 20px;
+  padding: 13px 15px;
+  text-decoration: none;
+  color: var(--text);
+  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+  position: relative;
+  overflow: hidden;
+}
+
+.link-card:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.15);
+  transform: translateY(-3px) scale(1.01);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,0.08), 0 8px 24px rgba(0,0,0,0.3);
+}
+
+.link-icon {
+  width: 38px;
+  height: 38px;
+  background: rgba(200,35,44,0.1);
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.link-icon svg {
+  width: 18px;
+  height: 18px;
+  stroke: var(--red);
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.link-icon img {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.link-text { flex: 1; min-width: 0; }
+.link-label {
+  font-size: 14px;
+  font-weight: 500;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-sub {
+  font-size: 12px;
+  color: var(--text2);
+  margin-top: 2px;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-arrow {
+  color: var(--text3);
+  font-size: 20px;
+  flex-shrink: 0;
+  transition: opacity .15s;
+}
+
+/* Botões de ação do link — aparecem no hover para admin */
+.link-action-btns {
+  display: none;
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  gap: 3px;
+  background: var(--bg4);
+  border: 1px solid var(--border2);
+  border-radius: 10px;
+  padding: 3px;
+  z-index: 2;
+}
+
+#bio-root.is-admin .link-card:hover .link-action-btns {
+  display: flex;
+}
+
+#bio-root.is-admin .link-card:hover .link-arrow {
+  opacity: 0;
+}
+
+.act-btn {
+  width: 30px;
+  height: 30px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text2);
+  transition: background .12s, color .12s;
+}
+
+.act-btn:hover { background: var(--bg3); color: var(--text); }
+.act-btn.del:hover { background: rgba(200,35,44,0.15); color: #f08088; }
+.act-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ════════════════════════════════════════
+   POSTS
+════════════════════════════════════════ */
+.posts-section { margin-bottom: 12px; }
+.posts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.post-card {
+  aspect-ratio: 1;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  overflow: hidden;
+  position: relative;
+  cursor: pointer;
+  border: 1px solid rgba(255,255,255,0.1);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.1), 0 4px 10px rgba(0,0,0,0.1);
+  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.post-card:hover {
+  transform: translateY(-4px) scale(1.03);
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow: 0 12px 24px rgba(0,0,0,0.4);
+}
+
+.post-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.post-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px;
+}
+
+.post-tag {
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: .8px;
+  color: var(--red);
+  background: rgba(200,35,44,0.15);
+  border-radius: 4px;
+  padding: 2px 5px;
+  text-transform: uppercase;
+}
+
+.post-ico svg {
+  width: 20px;
+  height: 20px;
+  stroke: var(--text3);
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.post-cap {
+  font-size: 7.5px;
+  color: var(--text3);
+  text-align: center;
+  line-height: 1.3;
+}
+
+/* overlay com botões de ação */
+.post-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background .2s;
+}
+
+.post-card:hover .post-overlay {
+  background: rgba(0,0,0,.62);
+}
+
+/* botões de ação do post */
+.post-act {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  background: rgba(255,255,255,0.15);
+  border: 1px solid rgba(255,255,255,0.25);
+  border-radius: 9px;
+  padding: 8px 12px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .2s, background .15s;
+  backdrop-filter: blur(10px);
+}
+
+#bio-root.is-admin .post-act {
+  display: flex;
+}
+
+.post-card:hover .post-act {
+  opacity: 1;
+}
+
+.post-act svg {
+  width: 14px;
+  height: 14px;
+  stroke: #fff;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.post-act span {
+  font-size: 8px;
+  color: #fff;
+  font-weight: 600;
+  white-space: nowrap;
+  letter-spacing: .3px;
+}
+
+.post-act.post-del:hover { background: rgba(200,35,44,.5); border-color: rgba(200,35,44,.4); }
+
+.post-dot {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 8px;
+  height: 8px;
+  background: var(--red);
+  border-radius: 50%;
+  display: none;
+  box-shadow: 0 0 6px var(--red);
+  z-index: 10;
+}
+
+.post-card.has-link .post-dot { display: block; }
+
+/* ════════════════════════════════════════
+   THEME BAR
+════════════════════════════════════════ */
+.theme-bar {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: 28px 0 10px;
+  padding: 16px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+
+.admin-only-block { display: none; }
+#bio-root.is-admin .admin-only-block { display: block; }
+#bio-root.is-admin .theme-bar { display: flex; }
+
+.theme-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: var(--text3);
+}
+
+.swatches { display: flex; gap: 10px; }
+
+.swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  cursor: pointer;
+  border: 3px solid transparent;
+  transition: transform .15s, border-color .2s;
+  position: relative;
+}
+
+.swatch:hover, .swatch.active {
+  transform: scale(1.18);
+  border-color: rgba(255,255,255,0.8);
+}
+
+.swatch.active::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.4);
+}
+
+/* ════════════════════════════════════════
+   MODAIS
+════════════════════════════════════════ */
+.modal-wrap {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.8);
+  z-index: 100000;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-wrap.open { display: flex; }
+
+.modal {
+  background: #1c1c20;
+  border: 1px solid var(--border2);
+  border-radius: 20px;
+  width: 100%;
+  max-width: 420px;
+  overflow: hidden;
+  animation: modalIn .2s cubic-bezier(.34,1.56,.64,1);
+}
+
+@keyframes modalIn {
+  from { transform: scale(.92) translateY(10px); opacity: 0; }
+  to   { transform: scale(1) translateY(0); opacity: 1; }
+}
+
+.mhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mhead h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mclose {
+  width: 28px;
+  height: 28px;
+  background: var(--bg3);
+  border: none;
+  color: var(--text2);
+  font-size: 16px;
+  cursor: pointer;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  transition: background .15s;
+}
+
+.mclose:hover { background: var(--bg4); color: var(--text); }
+
+.mbody {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 68vh;
+  overflow-y: auto;
+}
+
+.mfoot {
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.field { display: flex; flex-direction: column; gap: 7px; }
+
+.field label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .8px;
+  text-transform: uppercase;
+  color: var(--text3);
+}
+
+.field input, .field textarea {
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  border-radius: var(--rs);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  padding: 11px 14px;
+  outline: none;
+  transition: border-color .15s;
+  width: 100%;
+  resize: none;
+}
+
+.field input:focus, .field textarea:focus {
+  border-color: var(--red);
+}
+
+.field input::placeholder { color: var(--text3); }
+
+.btn-cancel {
+  background: none;
+  border: 1px solid var(--border2);
+  color: var(--text2);
+  font-family: var(--font);
+  font-size: 13px;
+  padding: 9px 18px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color .15s;
+}
+
+.btn-cancel:hover { border-color: var(--border2); color: var(--text); }
+
+.btn-save {
+  background: var(--red);
+  color: #fff;
+  border: none;
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px 20px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background .15s;
+}
+
+.btn-save:hover { background: #a81c24; }
+
+/* icon picker */
+.icon-upload-zone {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--bg3);
+  border: 1px dashed var(--border2);
+  border-radius: 12px;
+  padding: 12px 16px;
+  cursor: pointer;
+  transition: border-color .15s;
+  margin-bottom: 8px;
+}
+
+.icon-upload-zone:hover { border-color: rgba(200,35,44,0.4); }
+
+.ipreview {
+  width: 42px;
+  height: 42px;
+  border-radius: 9px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.ipreview img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; }
+.ipreview svg { width: 18px; height: 18px; stroke: var(--text3); fill: none; stroke-width: 2; stroke-linecap: round; }
+
+.iupinfo strong { display: block; font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 3px; }
+.iupinfo span { font-size: 11px; color: var(--text2); }
+.iup-badge { background: rgba(200,35,44,0.1); border: 1px solid rgba(200,35,44,0.25); color: #f08088; font-size: 10px; font-weight: 600; padding: 3px 9px; border-radius: 20px; flex-shrink: 0; }
+
+.or-divider { display: flex; align-items: center; gap: 10px; }
+.or-divider span { font-size: 10px; color: var(--text3); font-weight: 600; flex-shrink: 0; letter-spacing: .5px; }
+.or-divider::before, .or-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+  max-height: 170px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.iopt {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg3);
+  transition: border-color .12s, background .12s;
+}
+
+.iopt:hover { background: var(--bg4); }
+.iopt.picked { border-color: var(--red); background: rgba(200,35,44,0.1); }
+.iopt svg { width: 17px; height: 17px; stroke: var(--text2); fill: none; stroke-width: 2; stroke-linecap: round; }
+.iopt.picked svg { stroke: var(--red); }
+
+/* post image */
+.post-img-zone {
+  width: 100%;
+  height: 150px;
+  background: var(--bg3);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+  border: 1px dashed var(--border2);
+  transition: border-color .15s;
+}
+
+.post-img-zone:hover { border-color: rgba(200,35,44,0.4); }
+.post-img-zone img { width: 100%; height: 100%; object-fit: cover; }
+
+.upload-hint { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.upload-hint svg { width: 28px; height: 28px; stroke: var(--text3); fill: none; stroke-width: 1.5; stroke-linecap: round; }
+.upload-hint span { font-size: 12px; color: var(--text3); }
+
+.img-overlay-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0,0,0,.7);
+  color: #fff;
+  font-size: 11px;
+  padding: 4px 12px;
+  border-radius: 20px;
+  pointer-events: none;
+}
+
+/* badge colors */
+.bdg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.bdg-opt {
+  border-radius: 11px;
+  padding: 11px 6px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  border: 2px solid transparent;
+  transition: border-color .15s, transform .12s;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .3px;
+}
+
+.bdg-opt:hover { transform: scale(1.05); }
+.bdg-opt.picked { border-color: rgba(255,255,255,.5); }
+
+.dot-prev {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+/* confirm */
+.confirm-wrap {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.8);
+  z-index: 100000;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.confirm-wrap.open { display: flex; }
+
+.confirm-box {
+  background: #1c1c20;
+  border: 1px solid var(--border2);
+  border-radius: 18px;
+  padding: 28px 24px 24px;
+  max-width: 320px;
+  width: 100%;
+  text-align: center;
+  animation: modalIn .2s ease;
+}
+
+.confirm-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(200,35,44,0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 14px;
+}
+
+.confirm-icon svg { width: 24px; height: 24px; stroke: #f08088; fill: none; stroke-width: 2; stroke-linecap: round; }
+.confirm-box h4 { font-size: 17px; font-weight: 700; color: var(--text); margin-bottom: 8px; }
+.confirm-box p { font-size: 13px; color: var(--text2); margin-bottom: 22px; line-height: 1.5; }
+.confirm-actions { display: flex; gap: 10px; justify-content: center; }
+.btn-danger { background: var(--red); color: #fff; border: none; font-family: var(--font); font-size: 13px; font-weight: 600; padding: 10px 22px; border-radius: 10px; cursor: pointer; transition: background .15s; }
+.btn-danger:hover { background: #a81c24; }
+
+/* ════════════════════════════════════════
+   AUTH MODAL
+════════════════════════════════════════ */
+.auth-modal-wrap {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.85);
+  z-index: 100000;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.auth-modal-wrap.open { display: flex; }
+
+.auth-modal {
+  background: #1a1a1e;
+  border: 1px solid var(--border2);
+  border-radius: 22px;
+  width: 100%;
+  max-width: 360px;
+  overflow: hidden;
+  animation: modalIn .2s cubic-bezier(.34,1.56,.64,1);
+}
+
+.auth-header {
+  padding: 28px 24px 0;
+  text-align: center;
+}
+
+.auth-logo {
+  width: 56px;
+  height: 56px;
+  background: rgba(200,35,44,0.12);
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 14px;
+  font-family: var(--font-brand);
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--red);
+}
+
+.auth-header h3 {
+  font-size: 18px;
+  font-weight: 700;
+  color: #fff;
+  margin-bottom: 6px;
+}
+
+.auth-header p {
+  font-size: 13px;
+  color: #a1a1aa;
+  margin-bottom: 22px;
+  line-height: 1.5;
+}
+
+/* admin info quando logado */
+.auth-admin-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(200,35,44,0.08);
+  border: 1px solid rgba(200,35,44,0.2);
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin: 0 24px 16px;
+}
+
+.auth-admin-info img {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--bg3);
+  flex-shrink: 0;
+}
+
+.auth-admin-info .info-text strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.auth-admin-info .info-text span {
+  font-size: 11px;
+  color: var(--text2);
+}
+
+.auth-body {
+  padding: 0 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* botão Google */
+.btn-google {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px;
+  background: #fff;
+  color: #1a1a1a;
+  border: none;
+  border-radius: 12px;
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s;
+}
+
+.btn-google:hover { background: #f0f0f0; }
+
+.btn-google svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.auth-divider span { font-size: 11px; color: var(--text3); flex-shrink: 0; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+.auth-body input {
+  width: 100%;
+  background: #27272a;
+  border: 1px solid #3f3f46;
+  border-radius: 10px;
+  color: #fff;
+  font-family: var(--font);
+  font-size: 14px;
+  padding: 12px 14px;
+  outline: none;
+  transition: border-color .15s;
+}
+
+.auth-body input:focus { border-color: var(--red); }
+.auth-body input::placeholder { color: var(--text3); }
+
+.btn-email-login {
+  width: 100%;
+  padding: 12px;
+  background: #C8232C;
+  color: #fff;
+  border: none;
+  border-radius: 12px;
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s;
+}
+
+.btn-email-login:hover { background: #a81c24; }
+
+.btn-signout {
+  width: 100%;
+  padding: 11px;
+  background: none;
+  color: var(--text2);
+  border: 1px solid var(--border2);
+  border-radius: 12px;
+  font-family: var(--font);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color .15s, color .15s;
+  margin-top: 2px;
+}
+
+.btn-signout:hover { border-color: #f08088; color: #f08088; }
+
+.auth-error {
+  font-size: 12px;
+  color: #f08088;
+  text-align: center;
+  display: none;
+}
+
+.auth-error.show { display: block; }
+
+.auth-note {
+  font-size: 11px;
+  color: var(--text3);
+  text-align: center;
+  line-height: 1.5;
+  padding: 0 8px;
+}
+
+#leadModal .field { margin-bottom: 12px; text-align: left; }
+#leadModal .field label { font-size: 11px; color: #a1a1aa; display: block; margin-bottom: 6px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+#leadModal .field input {
+  width: 100%;
+  background: #27272a;
+  border: 1px solid #3f3f46;
+  border-radius: 10px;
+  color: #fff;
+  font-family: var(--font);
+  font-size: 14px;
+  padding: 12px 14px;
+  outline: none;
+}
+#leadModal .field input:focus { border-color: #C8232C; }
+
+/* drag & drop */
+.link-card { transition: border-color .15s, background .15s, transform .12s, opacity .2s; }
+.link-card.dragging { opacity: .4; transform: scale(.98); border-color: var(--red) !important; }
+.link-card.drag-over { border-color: var(--red) !important; background: rgba(200,35,44,0.08) !important; transform: translateY(-2px); }
+.drag-handle { display: none; cursor: grab; padding: 6px 2px 6px 8px; color: var(--text3); flex-shrink: 0; touch-action: none; }
+.drag-handle:active { cursor: grabbing; }
+.drag-handle svg { width: 16px; height: 16px; fill: currentColor; }
+#bio-root.is-admin .drag-handle { display: flex; align-items: center; }
+
+/* ════════════════════════════════════════
+   FAB ADMIN
+════════════════════════════════════════ */
+.admin-fab {
+  position: fixed;
+  bottom: 32px;
+  right: 28px;
+  z-index: 2147483647;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: #C8232C;
+  border: 3px solid #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 0 0 0 rgba(200,35,44,.6);
+  animation: fabPulse 2s ease-in-out infinite;
+}
+@keyframes fabPulse {
+  0%   { box-shadow: 0 0 0 0 rgba(200,35,44,.7), 0 4px 20px rgba(200,35,44,.5); }
+  70%  { box-shadow: 0 0 0 14px rgba(200,35,44,0), 0 4px 20px rgba(200,35,44,.5); }
+  100% { box-shadow: 0 0 0 0 rgba(200,35,44,0), 0 4px 20px rgba(200,35,44,.5); }
+}
+.admin-fab:hover { transform: scale(1.1); animation: none; }
+.admin-fab svg {
+  width: 26px;
+  height: 26px;
+  stroke: #ffffff;
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#bio-root.is-admin .admin-fab {
+  background: #ffffff;
+  border-color: #C8232C;
+  animation: none;
+  box-shadow: 0 4px 20px rgba(200,35,44,.4);
+}
+#bio-root.is-admin .admin-fab svg { stroke: #C8232C; }
+.admin-fab.active { background: #ffffff; border-color: #C8232C; animation: none; }
+.admin-fab.active svg { stroke: #C8232C; }
+
+/* ════════════════════════════════════════
+   TOAST
+════════════════════════════════════════ */
+.toast {
+  position: fixed;
+  bottom: 80px;
+  left: 50%;
+  transform: translateX(-50%) translateY(60px);
+  background: #2a2a2e;
+  color: var(--text);
+  padding: 11px 20px;
+  border-radius: 40px;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid var(--border2);
+  transition: transform .3s cubic-bezier(.34,1.56,.64,1);
+  z-index: 2147483646;
+  white-space: nowrap;
+  font-family: var(--font);
+  pointer-events: none;
+}
+
+.toast.show { transform: translateX(-50%) translateY(0); }
+
+/* ════════════════════════════════════════
+   FOOTER
+════════════════════════════════════════ */
+.footer {
+  text-align: center;
+  margin-top: 40px;
+  font-size: 11px;
+  color: var(--text3);
+  letter-spacing: .3px;
+}
+
+.footer strong { color: var(--red); }
+</style>
+</head>
+<body>
+
+<div id="bio-root">
+<div class="page">
+
+  <!-- ── HEADER ── -->
+  <div class="header">
+    <div class="avatar-wrap">
+      <div class="avatar-ring"></div>
+      <div class="avatar-inner" id="avatarInner">
+        <svg viewBox="0 0 44 44" fill="none" stroke="white" stroke-width="2" stroke-linecap="round">
+          <rect x="8" y="10" width="28" height="20" rx="3"/>
+          <path d="M16 30L14 34M28 30L30 34M11 34H33"/>
+          <path d="M17 18H19M21 15V21M25 15V21M27 18H29" stroke-width="2.5"/>
+        </svg>
+      </div>
+      <div class="avatar-upload-btn admin-only" onclick="document.getElementById('avatarFile').click()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+      </div>
+      <input type="file" id="avatarFile" accept="image/*" onchange="uploadAvatar(this)">
+    </div>
+
+    <div class="brand-wrap" id="brandWrap" onclick="if(isAdmin())editBrand()">
+      <h1 class="brand"><span id="brandText1" style="color:var(--text)">CROMOS</span> <span id="brandText2" style="color:var(--red)">IT</span></h1>
+      <span class="bio-edit-hint admin-only">&#9998;</span>
+    </div>
+
+    <div id="brandEditArea" style="display:none; flex-direction:column; gap:8px; align-items:center;">
+      <div style="display:flex;gap:6px;">
+        <input type="text" id="brandInput1" maxlength="20" placeholder="Texto 1" class="brand-inp">
+        <input type="text" id="brandInput2" maxlength="20" placeholder="Texto 2" class="brand-inp">
+      </div>
+      <div class="bio-actions">
+        <button class="btn-cancel" style="padding:5px 12px;font-size:12px" onclick="cancelBrand()">Cancelar</button>
+        <button class="btn-save" style="padding:5px 14px;font-size:12px" onclick="saveBrand()">Salvar</button>
+      </div>
+    </div>
+
+    <div class="bio-wrap" id="bioWrap" onclick="if(isAdmin())editBio()">
+      <span class="bio-text" id="bioText">Consultoria &amp; Treinamentos SAP &middot; +15 anos</span>
+      <span class="bio-edit-hint">&#9998;</span>
+    </div>
+
+    <div id="bioEditArea">
+      <textarea id="bioInput" maxlength="300" rows="3" placeholder="Sua descrição..."></textarea>
+      <div class="bio-actions">
+        <div style="margin-right:auto; display:flex; gap:4px;">
+          <button class="act-btn" style="width:26px;height:26px" onclick="setBioAlign('left')" title="Esquerda">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <button class="act-btn" style="width:26px;height:26px" onclick="setBioAlign('center')" title="Centro">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="6" y1="12" x2="18" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <button class="act-btn" style="width:26px;height:26px" onclick="setBioAlign('right')" title="Direita">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="9" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <button class="act-btn" style="width:26px;height:26px" onclick="setBioAlign('justify')" title="Justificado">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+        </div>
+        <span class="bio-counter" id="bioCounter">0/300</span>
+        <button class="btn-cancel" style="padding:5px 12px;font-size:12px" onclick="cancelBio()">Cancelar</button>
+        <button class="btn-save" style="padding:5px 14px;font-size:12px" onclick="saveBio()">Salvar</button>
+      </div>
+    </div>
+
+    <div class="badge" id="badgeEl" onclick="if(isAdmin())openBadgeModal()">
+      <div class="badge-dot" id="badgeDot"></div>
+      <span id="badgeText">Disponivel para projetos</span>
+    </div>
+
+    <p class="admin-hint-bar" id="adminHintBar">
+      Modo Admin &bull; Passe o mouse nos cards para editar &bull; Clique nos textos para editar
+    </p>
+  </div><!-- /header -->
+
+  <div class="divider"></div>
+
+  <!-- ── LINKS ── -->
+  <div class="links-section">
+    <div class="sec-head">
+      <span class="section-label">Links</span>
+      <button class="add-btn" onclick="openLinkModal(null)">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+          <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+        Novo link
+      </button>
+    </div>
+    <div class="links-list" id="linksList"></div>
+  </div>
+
+  <!-- ── POSTS ── -->
+  <div class="posts-section">
+    <div class="sec-head">
+      <span class="section-label">Publicacoes em destaque</span>
+      <button class="add-btn" onclick="openPostModal(null)">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+          <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+        Novo post
+      </button>
+    </div>
+    <div class="posts-grid" id="postsGrid"></div>
+  </div>
+
+  <!-- ── TEMA (admin) ── -->
+  <div class="theme-bar admin-only-block" style="margin-top:20px">
+    <div style="display:flex; flex-direction:column; align-items:center; gap:8px;">
+      <span class="theme-lbl">Cor Principal (Destaque)</span>
+      <input type="color" id="customColorInput" onchange="applyCustomColor(this.value)" style="width:40px;height:40px;border:none;border-radius:8px;cursor:pointer;background:transparent;padding:0;">
+    </div>
+    <div style="width:100%;height:1px;background:var(--border);margin:8px 0;"></div>
+    <span class="theme-lbl">Tema de Fundo</span>
+    <div class="swatches">
+      <div class="swatch active" style="background:#0e0e10" title="Dark 1" onclick="setThemeBg('red')" id="sw-red"></div>
+      <div class="swatch" style="background:#0f0a0b" title="Dark 2" onclick="setThemeBg('wine')" id="sw-wine"></div>
+      <div class="swatch" style="background:#111113" title="Dark 3" onclick="setThemeBg('gray')" id="sw-gray"></div>
+      <div class="swatch" style="background:#1e1e22" title="Mid"    onclick="setThemeBg('mid')" id="sw-mid"></div>
+      <div class="swatch" style="background:#f0f0f2" title="Light"  onclick="setThemeBg('light')" id="sw-light"></div>
+    </div>
+    <div style="width:100%;height:1px;background:var(--border);margin:12px 0;"></div>
+    <label style="font-size:11px;color:var(--text3);display:flex;align-items:center;gap:6px;cursor:pointer;">
+      <input type="checkbox" id="hideWatermarkCheck" onchange="toggleWatermark(this.checked)" style="accent-color:var(--red);width:14px;height:14px;cursor:pointer;">
+      Remover Marca d'água (Planos Pagos)
+    </label>
+    <div style="width:100%;height:1px;background:var(--border);margin:12px 0;"></div>
+    <button onclick="factoryReset()" style="background:none; border:1px solid rgba(200,35,44,0.3); color:#f08088; padding:6px 14px; border-radius:10px; font-size:11px; cursor:pointer; width:100%;">
+      🔄 Restaurar Padrão de Fábrica
+    </button>
+  </div>
+
+  <div class="watermark-link" id="watermarkEl">
+    <a href="#" onclick="openModal('leadModal'); return false;">
+      ⚡ Crie seu link grátis com <b>BioLink Pro</b>
+    </a>
+  </div>
+
+  <div class="footer">&copy; 2026 <strong id="brandFooter">CROMOS IT</strong> &middot; <span onclick="openAuthModal()" style="cursor:pointer;opacity:0.9;font-weight:bold;color:var(--text);background:rgba(255,255,255,0.08);padding:4px 10px;border-radius:20px;">🔒 MODO ADMIN</span></div>
+
+</div><!-- /page -->
+  <div class="toast" id="toast"></div>
+
+<!-- ════ MODAL BADGE ════ -->
+
+
+<!-- ════ MODAL LINK ════ -->
+
+
+<!-- ════ MODAL POST ════ -->
+
+
+<!-- ════ CONFIRM ════ -->
+
+
+<!-- ════ LEAD / MARKETING MODAL ════ -->
+<div class="modal-wrap" id="leadModal" onclick="closeModal('leadModal')">
+  <div class="modal" onclick="event.stopPropagation()" style="max-width: 460px;">
+    <div class="mhead">
+      <h3 style="color:#fff;font-size:18px">Crie seu BioLink Grátis</h3>
+      <button class="mclose" onclick="closeModal('leadModal')">&#x2715;</button>
+    </div>
+    <div class="mbody" style="max-height: 70vh; overflow-y: auto;">
+      <p style="font-size:13px; color:var(--text2); margin-bottom:16px; line-height:1.5">
+        Seja bem-vindo(a) ao CROMOS IT BioLink Pro! Para liberar o seu acesso gratuito e receber auxílio dos nossos arquitetos de tecnologia (SAP & IA), precisamos conhecer um pouco sobre o seu cenário.
+      </p>
+      
+      <div class="field"><label>Nome Completo*</label><input type="text" id="leadNome" placeholder="Seu nome"></div>
+      <div class="field"><label>Nome da Empresa*</label><input type="text" id="leadEmpresa" placeholder="Sua empresa"></div>
+      <div class="field">
+        <label>Personalize seu Link Grátis*</label>
+        <div style="display:flex; align-items:center; background:#27272a; border:1px solid #3f3f46; border-radius:10px; overflow:hidden;">
+          <span style="color:#a1a1aa; padding:12px 0 12px 14px; font-size:14px; user-select:none;">bio.cromosit.com/</span>
+          <input type="text" id="leadUsername" placeholder="suaempresa" style="flex:1; border:none; border-radius:0; background:transparent; padding:12px 14px 12px 4px; outline:none; text-transform:lowercase">
+        </div>
+      </div>
+      <div class="field"><label>E-mail Corporativo*</label><input type="email" id="leadEmail" placeholder="seu@email.com"></div>
+      <div class="field"><label>WhatsApp (com DDD)*</label><input type="tel" id="leadPhone" placeholder="(00) 00000-0000"></div>
+      
+      <div class="field">
+        <label>Faturamento Anual da Empresa*</label>
+        <select id="leadFaturamento" class="custom-select" style="width:100%;background:#27272a;border:1px solid #3f3f46;border-radius:10px;color:#fff;padding:12px;outline:none;">
+          <option value="">Selecione...</option>
+          <option value="Até 500k">Até R$ 500 mil</option>
+          <option value="500k a 2M">De R$ 500 mil a R$ 2 Milhões</option>
+          <option value="2M a 10M">De R$ 2 Milhões a R$ 10 Milhões</option>
+          <option value="Acima de 10M">Acima de R$ 10 Milhões</option>
+        </select>
+      </div>
+      
+      <div class="field">
+        <label>Qual o prazo para iniciar seu próximo projeto de TI?*</label>
+        <select id="leadPrazo" class="custom-select" style="width:100%;background:#27272a;border:1px solid #3f3f46;border-radius:10px;color:#fff;padding:12px;outline:none;">
+          <option value="">Selecione...</option>
+          <option value="Imediato">Imediatamente (Urgente)</option>
+          <option value="1 a 3 meses">De 1 a 3 meses</option>
+          <option value="3 a 6 meses">De 3 a 6 meses</option>
+          <option value="Sem previsao">Apenas pesquisando tecnologias</option>
+        </select>
+      </div>
+    </div>
+    <div class="mfoot" style="flex-direction: column; gap:10px;">
+      <button class="btn-email-login" style="background:#C8232C; color:#fff; width:100%; padding:14px; border-radius:12px; border:none; font-weight:bold; cursor:pointer;" onclick="submitLead(this)">
+        Quero meu BioLink Grátis
+      </button>
+      <button class="btn-cancel" style="width:100%; padding:10px; background:none; border:none; color:var(--text2); cursor:pointer;" onclick="closeModal('leadModal')">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════ AUTH MODAL ════ -->
+
+
+<!-- FAB movido para dentro do bio-root -->
+</div><!-- /bio-root -->
+<div class="auth-modal-wrap" id="authModal" onclick="closeAuthModal()">
+  <div class="auth-modal" onclick="event.stopPropagation()">
+    <div class="auth-header">
+      <div class="auth-logo">C</div>
+      <h3 id="authTitle">Acesso Admin</h3>
+      <p id="authSubtitle">Entre com sua conta CROMOS IT para editar esta pagina</p>
+    </div>
+
+    <!-- estado: nao logado -->
+    <div class="auth-body" id="authLoginBody">
+      <!-- Google -->
+      <button class="btn-google" onclick="loginWithGoogle()">
+        <svg viewBox="0 0 48 48">
+          <path fill="#4285F4" d="M44.5 20H24v8.5h11.7C34.6 33.4 30 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.1 8 2.9l6.4-6.4C34.5 5.6 29.6 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20c11 0 19.7-8 19.7-20 0-1.3-.1-2.7-.2-4z"/>
+          <path fill="#34A853" d="M6.3 14.7l7 5.1C15 16.1 19.2 13 24 13c3.1 0 5.9 1.1 8 2.9l6.4-6.4C34.5 5.6 29.6 4 24 4 16.3 4 9.6 8.4 6.3 14.7z"/>
+          <path fill="#FBBC04" d="M24 44c5.8 0 10.7-1.9 14.3-5.2l-6.6-5.4C29.8 35.4 27 36 24 36c-5.9 0-10.5-2.5-11.6-6.5l-7 5.4C8.9 40.5 15.9 44 24 44z"/>
+          <path fill="#EA4335" d="M44.3 20H24v8.5h11.7c-.5 2.3-2 4.3-4 5.7l6.6 5.4C41.6 36.2 44.5 30.5 44.5 24c0-1.3-.1-2.7-.2-4z"/>
+        </svg>
+        Entrar com Google
+      </button>
+
+      <div class="auth-divider"><span>OU</span></div>
+
+      <input type="email" id="authEmail" placeholder="E-mail" onkeydown="if(event.key==='Enter')loginWithEmail()"/>
+      <input type="password" id="authPass" placeholder="Senha" onkeydown="if(event.key==='Enter')loginWithEmail()"/>
+      <p class="auth-error" id="authError"></p>
+      <button class="btn-email-login" onclick="loginWithEmail()">Entrar com e-mail</button>
+      <p class="auth-note">Apenas contas autorizadas podem editar esta pagina.</p>
+    </div>
+
+    <!-- estado: logado como admin -->
+    <div id="authAdminBody" style="display:none">
+      <div class="auth-admin-info">
+        <img id="admin-photo" src="data:image/svg+xml,%3Csvg viewBox='0 0 24 24' fill='%23666' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 20c0-4 3.6-7 8-7s8 3 8 7'/%3E%3C/svg%3E" alt="admin">
+        <div class="info-text">
+          <strong id="admin-name">Admin</strong>
+          <span>Modo edicao ativo</span>
+        </div>
+      </div>
+      <div class="auth-body">
+        <button class="btn-signout" onclick="doSignOut()">Sair do modo admin</button>
+      </div>
+    </div>
+
+  </div>
+</div>
+<div class="confirm-wrap" id="confirmModal">
+  <div class="confirm-box">
+    <div class="confirm-icon">
+      <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+    </div>
+    <h4 id="confirmTitle">Confirmar exclusao</h4>
+    <p id="confirmMsg">Esta acao nao pode ser desfeita.</p>
+    <div class="confirm-actions">
+      <button class="btn-cancel" onclick="closeConfirm()">Cancelar</button>
+      <button class="btn-danger" onclick="runConfirm()">Excluir</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAIS — fora do bio-root para evitar conflito de stacking context -->
+<div class="modal-wrap" id="badgeModal" onclick="closeModal('badgeModal')">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="mhead"><h3>Editar badge</h3><button class="mclose" onclick="closeModal('badgeModal')">&#x2715;</button></div>
+    <div class="mbody">
+      <div class="field">
+        <label>Texto</label>
+        <input type="text" id="badgeInput" maxlength="40" placeholder="Disponivel para projetos"/>
+      </div>
+      <div class="field">
+        <label>Cor</label>
+        <div class="bdg-grid" id="badgeColorGrid"></div>
+      </div>
+    </div>
+    <div class="mfoot">
+      <button class="btn-cancel" onclick="closeModal('badgeModal')">Cancelar</button>
+      <button class="btn-save" onclick="saveBadge()">Salvar</button>
+    </div>
+  </div>
+</div>
+<div class="modal-wrap" id="linkModal" onclick="closeModal('linkModal')">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="mhead"><h3 id="linkModalTitle">Novo link</h3><button class="mclose" onclick="closeModal('linkModal')">&#x2715;</button></div>
+    <div class="mbody">
+      <div class="field">
+        <label>Icone</label>
+        <div class="icon-upload-zone" onclick="document.getElementById('iconImgFile').click()">
+          <div class="ipreview" id="iconPreview">
+            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          </div>
+          <div class="iupinfo">
+            <strong>Enviar imagem personalizada</strong>
+            <span>PNG, JPG ou SVG &middot; Ideal 64&times;64px</span>
+          </div>
+          <span class="iup-badge">Upload</span>
+        </div>
+        <input type="file" id="iconImgFile" accept="image/*" style="display:none" onchange="uploadLinkIcon(this)">
+        <div class="or-divider"><span>OU ESCOLHA UM ICONE</span></div>
+        <div class="icon-grid" id="iconPickerGrid"></div>
+      </div>
+      <div class="field"><label>Titulo</label><input type="text" id="lTitle" placeholder="Ex: Cursos SAP"/></div>
+      <div class="field"><label>Descricao (opcional)</label><input type="text" id="lSub" placeholder="Ex: Treinamentos exclusivos"/></div>
+      <div class="field"><label>URL de destino</label><input type="url" id="lUrl" placeholder="https://..."/></div>
+    </div>
+    <div class="mfoot">
+      <button class="btn-cancel" onclick="closeModal('linkModal')">Cancelar</button>
+      <button class="btn-save" onclick="saveLink()">Salvar</button>
+    </div>
+  </div>
+</div>
+<div class="modal-wrap" id="postModal" onclick="closeModal('postModal')">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="mhead"><h3 id="postModalTitle">Novo post</h3><button class="mclose" onclick="closeModal('postModal')">&#x2715;</button></div>
+    <div class="mbody">
+      <div class="field">
+        <label>Imagem do post</label>
+        <div class="post-img-zone" id="postImgZone" onclick="document.getElementById('postImgFile').click()">
+          <div class="upload-hint">
+            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Clique para enviar a imagem do post</span>
+          </div>
+        </div>
+        <input type="file" id="postImgFile" accept="image/*" style="display:none" onchange="previewPostImg(this)">
+      </div>
+      <div class="field"><label>Titulo / Legenda</label><input type="text" id="pCaption" placeholder="Ex: Treinamento ABAP para Funcional"/></div>
+      <div class="field"><label>Link do post no Instagram</label><input type="url" id="pUrl" placeholder="https://www.instagram.com/cromosit/p/..."/></div>
+      <div class="field"><label>Tag (CURSO, REEL, PROMO...)</label><input type="text" id="pTag" placeholder="CURSO" maxlength="25"/></div>
+    </div>
+    <div class="mfoot">
+      <button class="btn-cancel" onclick="closeModal('postModal')">Cancelar</button>
+      <button class="btn-save" onclick="savePost()">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ════════════════════════════════════════════════════════════
+//  ICONS SVG LIBRARY
+// ════════════════════════════════════════════════════════════
+const IC = {
+  globe:    '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+  phone:    '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.61 3.18 2 2 0 0 1 3.6 1h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L7.91 8.87a16 16 0 0 0 6.22 6.22l1.03-.94a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  grad:     '<path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>',
+  laptop:   '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  play:     '<circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/>',
+  linkedin: '<path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4V9h4v1.17A6 6 0 0 1 16 8z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/>',
+  fb:       '<path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/>',
+  ig:       '<rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/>',
+  yt:       '<path d="M22.54 6.42a2.78 2.78 0 0 0-1.95-1.96C18.88 4 12 4 12 4s-6.88 0-8.59.46A2.78 2.78 0 0 0 1.46 6.42 29 29 0 0 0 1 12a29 29 0 0 0 .46 5.58 2.78 2.78 0 0 0 1.95 1.96C5.12 20 12 20 12 20s6.88 0 8.59-.46a2.78 2.78 0 0 0 1.95-1.96A29 29 0 0 0 23 12a29 29 0 0 0-.46-5.58z"/><polygon points="9.75 15.02 15.5 12 9.75 8.98 9.75 15.02"/>',
+  wa:       '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
+  mail:     '<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>',
+  star:     '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  rocket:   '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>',
+  target:   '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+  chart:    '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+  bag:      '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
+  users:    '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  link:     '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  video:    '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>',
+  gift:     '<polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>',
+  map:      '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
+  award:    '<circle cx="12" cy="8" r="6"/><path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11"/>',
+  shield:   '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  book:     '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+  camera:   '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+  tiktok:   '<path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/>',
+  twitter:  '<path d="M23 3a10.9 10.9 0 0 1-3.14 1.53 4.48 4.48 0 0 0-7.86 3v1A10.66 10.66 0 0 1 3 4s-4 9 5 13a11.64 11.64 0 0 1-7 2c9 5 20 0 20-11.5a4.5 4.5 0 0 0-.08-.83A7.72 7.72 0 0 0 23 3z"/>',
+};
+
+function iSVG(id) {
+  const p = IC[id] || IC.link;
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+}
+
+// ════════════════════════════════════════════════════════════
+//  DADOS
+// ════════════════════════════════════════════════════════════
+let LINKS = [
+  {id:1, icon:'globe',   label:'Site Oficial',            sub:'cromosit.com.br',                          url:'https://cromosit.com.br',  iconImg:null},
+  {id:2, icon:'grad',    label:'Treinamentos e Mentorias', sub:'Cursos SAP exclusivos',                    url:'https://cromosit.com/',    iconImg:null},
+  {id:3, icon:'wa',      label:'WhatsApp',                 sub:'+55 41 9506-5028',                         url:'https://wa.me/554195065028?text=Ola%2C+vim+pelo+Instagram!', iconImg:null},
+  {id:4, icon:'yt',      label:'YouTube',                  sub:'@CromosIT',                                url:'https://www.youtube.com/@CromosIT', iconImg:null},
+  {id:5, icon:'linkedin',label:'LinkedIn',                 sub:'linkedin.com/company/cromosit',            url:'https://www.linkedin.com/company/cromosit', iconImg:null},
+  {id:6, icon:'fb',      label:'Facebook',                 sub:'facebook.com/cromosti',                    url:'https://www.facebook.com/cromosti/', iconImg:null},
+];
+
+let POSTS = [
+  {id:1, tag:'AO VIVO', caption:'Academia SAP MM',         url:'https://www.instagram.com/cromosit/p/DTbdZR5kiym/', img:null, bg:'#0d0d10', icon:'laptop'},
+  {id:2, tag:'CURSO',   caption:'ABAP S/4HANA 2.0',        url:'https://cromosit.com/',                             img:null, bg:'#0d1020', icon:'laptop'},
+  {id:3, tag:'ACADEMY', caption:'Capacite sua equipe',     url:'https://cromosit.com/',                             img:null, bg:'#0f1010', icon:'grad'},
+  {id:4, tag:'ESPECIAL',caption:'Feliz 2026',              url:'https://www.instagram.com/cromosit/',               img:null, bg:'#0c0820', icon:'rocket'},
+  {id:5, tag:'ESPECIAL',caption:'Feliz Natal',             url:'https://www.instagram.com/cromosit/',               img:null, bg:'#180808', icon:'gift'},
+  {id:6, tag:'ACADEMY', caption:'Transforme sua carreira', url:'https://cromosit.com/',                             img:null, bg:'#100a0a', icon:'star'},
+  {id:7, tag:'CURSO',   caption:'ABAP Turma 2',            url:'https://cromosit.com/',                             img:null, bg:'#0a0c18', icon:'laptop'},
+  {id:8, tag:'PROMO',   caption:'Black Friday SAP',        url:'https://cromosit.com/',                             img:null, bg:'#0d0d0d', icon:'target'},
+  {id:9, tag:'CURSO',   caption:'Delta S/4HANA',           url:'https://cromosit.com/',                             img:null, bg:'#080c18', icon:'chart'},
+];
+
+let editLinkId = null, editPostId = null;
+let pickedIcon = 'globe', customIconImg = null, pendingPostImg = null;
+let currentBadgeColor = 'red', confirmCb = null;
+
+// ════════════════════════════════════════════════════════════
+//  ADMIN CHECK
+// ════════════════════════════════════════════════════════════
+function isAdmin() {
+  return document.getElementById('bio-root').classList.contains('is-admin');
+}
+
+// ════════════════════════════════════════════════════════════
+//  BADGE COLORS
+// ════════════════════════════════════════════════════════════
+const BADGE_COLORS = [
+  {id:'red',   label:'Vermelho', bg:'rgba(200,35,44,0.14)', bdr:'rgba(200,35,44,0.35)', col:'#f08088', dot:'#C8232C'},
+  {id:'green', label:'Verde',    bg:'rgba(34,197,94,0.14)', bdr:'rgba(34,197,94,0.35)', col:'#4ade80', dot:'#22c55e'},
+  {id:'blue',  label:'Azul',     bg:'rgba(59,130,246,0.14)',bdr:'rgba(59,130,246,0.35)',col:'#60a5fa', dot:'#3b82f6'},
+  {id:'amber', label:'Amarelo',  bg:'rgba(251,191,36,0.14)',bdr:'rgba(251,191,36,0.35)',col:'#fcd34d', dot:'#f59e0b'},
+  {id:'purple',label:'Roxo',     bg:'rgba(168,85,247,0.14)',bdr:'rgba(168,85,247,0.35)',col:'#c084fc', dot:'#a855f7'},
+  {id:'teal',  label:'Ciano',    bg:'rgba(20,184,166,0.14)',bdr:'rgba(20,184,166,0.35)',col:'#2dd4bf', dot:'#14b8a6'},
+  {id:'white', label:'Branco',   bg:'rgba(255,255,255,0.08)',bdr:'rgba(255,255,255,0.25)',col:'#f0f0f0',dot:'#fff'},
+  {id:'gray',  label:'Cinza',    bg:'rgba(100,100,100,0.18)',bdr:'rgba(140,140,140,0.35)',col:'#b0b0b0',dot:'#909090'},
+];
+
+let currentTheme = 'red';
+const THEMES = {
+  red:  {'--red':'#C8232C','--red-dark':'#8C1D23','--bg':'#0e0e10','--bg2':'#18181b','--bg3':'#232328','--bg4':'#2d2d33','--text':'#f0f0f2','--text2':'#8a8a9a','--text3':'#5a5a6a'},
+  wine: {'--red':'#8C1D23','--red-dark':'#5a1018','--bg':'#0f0a0b','--bg2':'#1a1013','--bg3':'#231519','--bg4':'#2d1b1f','--text':'#f0f0f2','--text2':'#9a8a8b','--text3':'#6a5a5b'},
+  gray: {'--red':'#C8232C','--red-dark':'#8C1D23','--bg':'#111113','--bg2':'#1a1a1d','--bg3':'#242428','--bg4':'#2e2e33','--text':'#f0f0f2','--text2':'#8a8a9a','--text3':'#5a5a6a'},
+  mid:  {'--red':'#C8232C','--red-dark':'#8C1D23','--bg':'#1e1e22','--bg2':'#28282d','--bg3':'#323238','--bg4':'#3c3c43','--text':'#f2f2f4','--text2':'#9a9aaa','--text3':'#6a6a7a'},
+  light:{'--red':'#C8232C','--red-dark':'#8C1D23','--bg':'#f0f0f2','--bg2':'#ffffff','--bg3':'#f4f4f6','--bg4':'#e8e8ec','--text':'#1a1a1e','--text2':'#5a5a6a','--text3':'#9a9aaa'},
+};
+
+// ════════════════════════════════════════════════════════════
+//  RENDER LINKS
+// ════════════════════════════════════════════════════════════
+function renderLinks() {
+  const el = document.getElementById('linksList');
+  if (!LINKS.length) {
+    el.innerHTML = '<p style="text-align:center;color:var(--text3);font-size:13px;padding:20px 0">Nenhum link. Clique em "+ Novo link" para adicionar.</p>';
+    return;
+  }
+  el.innerHTML = LINKS.map(l => `
+    <a href="${l.url}" target="_blank" rel="noopener" class="link-card" draggable="false" data-id="${l.id}">
+      <div class="drag-handle" title="Arrastar para reordenar" onmousedown="event.preventDefault()">
+        <svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="5" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/>
+          <circle cx="10" cy="4" r="1.2"/><circle cx="10" cy="8" r="1.2"/><circle cx="10" cy="12" r="1.2"/>
+        </svg>
+      </div>
+      <div class="link-icon">${l.iconImg ? `<img src="${l.iconImg}" alt="">` : iSVG(l.icon)}</div>
+      <div class="link-text">
+        <span class="link-label">${l.label}</span>
+        ${l.sub ? `<span class="link-sub">${l.sub}</span>` : ''}
+      </div>
+      <span class="link-arrow">&#8250;</span>
+      <div class="link-action-btns" onclick="event.preventDefault();event.stopPropagation()">
+        <button class="act-btn" onclick="openLinkModal(${l.id})" title="Editar link">
+          <svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+        </button>
+        <button class="act-btn del" onclick="askDelete('link',${l.id},'${l.label.replace(/'/g,"&#39;")}')" title="Excluir link">
+          <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+        </button>
+      </div>
+    </a>`).join('');
+}
+
+// ════════════════════════════════════════════════════════════
+//  RENDER POSTS
+// ════════════════════════════════════════════════════════════
+function renderPosts() {
+  const grid = document.getElementById('postsGrid');
+  grid.innerHTML = POSTS.map(p => {
+    const active = p.url && p.url.startsWith('http') && p.url.includes('/');
+    return `
+      <div class="post-card${active ? ' has-link' : ''}" data-id="${p.id}" onclick="handlePostClick(event,${p.id})">
+        <div class="drag-handle post-drag-handle" title="Arrastar para reordenar" onmousedown="event.stopPropagation();">
+          <svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="5" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/>
+            <circle cx="10" cy="4" r="1.2"/><circle cx="10" cy="8" r="1.2"/><circle cx="10" cy="12" r="1.2"/>
+          </svg>
+        </div>
+        ${p.img
+          ? `<img src="${p.img}" alt="${p.caption}">`
+          : `<div class="post-placeholder" style="background:${p.bg}">
+               <span class="post-tag">${p.tag}</span>
+               <div class="post-ico">${iSVG(p.icon)}</div>
+               <span class="post-cap">${p.caption}</span>
+             </div>`}
+        <div class="post-dot"></div>
+        <div class="post-overlay">
+          <div class="post-act" onclick="event.stopPropagation();openPostModal(${p.id})">
+            <svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+            <span>Editar</span>
+          </div>
+          <div class="post-act post-del" onclick="event.stopPropagation();askDelete('post',${p.id},'${p.caption.replace(/'/g,"&#39;")}')">
+            <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            <span>Excluir</span>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+  initPostDragDrop();
+}
+
+function initDragDrop() {
+  if (!isAdmin()) return;
+  const list = document.getElementById('linksList');
+  const cards = list.querySelectorAll('.link-card');
+  let dragSrc = null;
+
+  cards.forEach(card => {
+    const handle = card.querySelector('.drag-handle');
+    if (!handle) return;
+
+    // Ativar draggable só pelo handle
+    handle.addEventListener('mousedown', () => { card.setAttribute('draggable', 'true'); });
+    handle.addEventListener('touchstart', (e) => {
+      card.setAttribute('draggable', 'true');
+      startTouch(e, card);
+    }, { passive: true });
+
+    card.addEventListener('dragstart', (e) => {
+      dragSrc = card;
+      card.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', card.dataset.id);
+    });
+
+    card.addEventListener('dragend', () => {
+      card.classList.remove('dragging');
+      card.setAttribute('draggable', 'false');
+      list.querySelectorAll('.link-card').forEach(c => c.classList.remove('drag-over'));
+      // Salvar nova ordem
+      const newOrder = [...list.querySelectorAll('.link-card')].map(c => parseInt(c.dataset.id));
+      LINKS = newOrder.map(id => LINKS.find(l => l.id === id)).filter(Boolean);
+      saveToStorage();
+    });
+
+    card.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (card !== dragSrc) {
+        list.querySelectorAll('.link-card').forEach(c => c.classList.remove('drag-over'));
+        card.classList.add('drag-over');
+      }
+    });
+
+    card.addEventListener('drop', (e) => {
+      e.preventDefault();
+      if (dragSrc && dragSrc !== card) {
+        const cards = [...list.querySelectorAll('.link-card')];
+        const srcIdx = cards.indexOf(dragSrc);
+        const tgtIdx = cards.indexOf(card);
+        if (srcIdx < tgtIdx) {
+          list.insertBefore(dragSrc, card.nextSibling);
+        } else {
+          list.insertBefore(dragSrc, card);
+        }
+        card.classList.remove('drag-over');
+      }
+    });
+  });
+
+  // Touch support
+  let touchItem = null, touchClone = null, touchOffX = 0, touchOffY = 0;
+
+  function startTouch(e, card) {
+    touchItem = card;
+    const r = card.getBoundingClientRect();
+    touchOffX = e.touches[0].clientX - r.left;
+    touchOffY = e.touches[0].clientY - r.top;
+    touchClone = card.cloneNode(true);
+    touchClone.style.cssText = `position:fixed;z-index:9999;width:${r.width}px;opacity:.7;pointer-events:none;border:1px solid var(--red);border-radius:var(--r);background:var(--bg3)`;
+    document.body.appendChild(touchClone);
+    card.classList.add('dragging');
+  }
+
+  list.addEventListener('touchmove', (e) => {
+    if (!touchItem) return;
+    e.preventDefault();
+    const t = e.touches[0];
+    if (touchClone) {
+      touchClone.style.left = (t.clientX - touchOffX) + 'px';
+      touchClone.style.top  = (t.clientY - touchOffY) + 'px';
+    }
+    // Encontrar elemento alvo
+    const el = document.elementFromPoint(t.clientX, t.clientY)?.closest('.link-card');
+    list.querySelectorAll('.link-card').forEach(c => c.classList.remove('drag-over'));
+    if (el && el !== touchItem) el.classList.add('drag-over');
+  }, { passive: false });
+
+  list.addEventListener('touchend', (e) => {
+    if (!touchItem) return;
+    const t = e.changedTouches[0];
+    const el = document.elementFromPoint(t.clientX, t.clientY)?.closest('.link-card');
+    
+    if (el && el !== touchItem) {
+        const cardsArr = [...list.querySelectorAll('.link-card')];
+        const srcIdx = cardsArr.indexOf(touchItem);
+        const tgtIdx = cardsArr.indexOf(el);
+        if (srcIdx < tgtIdx) list.insertBefore(touchItem, el.nextSibling);
+        else list.insertBefore(touchItem, el);
+    }
+    
+    touchItem.classList.remove('dragging');
+    touchItem.setAttribute('draggable', 'false');
+    if (touchClone && touchClone.parentNode) touchClone.parentNode.removeChild(touchClone);
+    list.querySelectorAll('.link-card').forEach(c => c.classList.remove('drag-over'));
+    touchItem = null;
+    touchClone = null;
+
+    const newOrder = [...list.querySelectorAll('.link-card')].map(c => parseInt(c.dataset.id));
+    LINKS = newOrder.map(id => LINKS.find(l => l.id === id)).filter(Boolean);
+    saveToStorage();
+  });
+}
+
+function initPostDragDrop() {
+  if (!isAdmin()) return;
+  const grid = document.getElementById('postsGrid');
+  const cards = grid.querySelectorAll('.post-card');
+  let dragSrc = null;
+
+  cards.forEach(card => {
+    const handle = card.querySelector('.post-drag-handle');
+    if (!handle) return;
+
+    handle.addEventListener('mousedown', () => { card.setAttribute('draggable', 'true'); });
+    handle.addEventListener('touchstart', (e) => {
+      card.setAttribute('draggable', 'true');
+      startTouch(e, card);
+    }, { passive: true });
+
+    card.addEventListener('dragstart', (e) => {
+      dragSrc = card;
+      card.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', card.dataset.id);
+    });
+
+    card.addEventListener('dragend', () => {
+      card.classList.remove('dragging');
+      card.setAttribute('draggable', 'false');
+      grid.querySelectorAll('.post-card').forEach(c => c.classList.remove('drag-over'));
+      
+      const newOrder = [...grid.querySelectorAll('.post-card')].map(c => parseInt(c.dataset.id));
+      POSTS = newOrder.map(id => POSTS.find(p => p.id === id)).filter(Boolean);
+      saveToStorage();
+    });
+
+    card.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (card !== dragSrc) {
+        grid.querySelectorAll('.post-card').forEach(c => c.classList.remove('drag-over'));
+        card.classList.add('drag-over');
+      }
+    });
+
+    card.addEventListener('drop', (e) => {
+      e.preventDefault();
+      if (dragSrc && dragSrc !== card) {
+        const cardsArr = [...grid.querySelectorAll('.post-card')];
+        const srcIdx = cardsArr.indexOf(dragSrc);
+        const tgtIdx = cardsArr.indexOf(card);
+        if (srcIdx < tgtIdx) grid.insertBefore(dragSrc, card.nextSibling);
+        else grid.insertBefore(dragSrc, card);
+        card.classList.remove('drag-over');
+      }
+    });
+  });
+
+  // Touch Support
+  let touchItem = null, touchClone = null, touchOffX = 0, touchOffY = 0;
+
+  function startTouch(e, card) {
+    touchItem = card;
+    const r = card.getBoundingClientRect();
+    touchOffX = e.touches[0].clientX - r.left;
+    touchOffY = e.touches[0].clientY - r.top;
+    touchClone = card.cloneNode(true);
+    touchClone.style.cssText = `position:fixed;z-index:9999;width:${r.width}px;height:${r.height}px;opacity:.7;pointer-events:none;border:2px solid var(--red);border-radius:var(--r);background:var(--bg3)`;
+    document.body.appendChild(touchClone);
+    card.classList.add('dragging');
+  }
+
+  grid.addEventListener('touchmove', (e) => {
+    if (!touchItem) return;
+    e.preventDefault();
+    const t = e.touches[0];
+    if (touchClone) {
+      touchClone.style.left = (t.clientX - touchOffX) + 'px';
+      touchClone.style.top  = (t.clientY - touchOffY) + 'px';
+    }
+    const el = document.elementFromPoint(t.clientX, t.clientY)?.closest('.post-card');
+    grid.querySelectorAll('.post-card').forEach(c => c.classList.remove('drag-over'));
+    if (el && el !== touchItem) el.classList.add('drag-over');
+  }, { passive: false });
+
+  grid.addEventListener('touchend', (e) => {
+    if (!touchItem) return;
+    const t = e.changedTouches[0];
+    const el = document.elementFromPoint(t.clientX, t.clientY)?.closest('.post-card');
+    
+    if (el && el !== touchItem) {
+        const cardsArr = [...grid.querySelectorAll('.post-card')];
+        const srcIdx = cardsArr.indexOf(touchItem);
+        const tgtIdx = cardsArr.indexOf(el);
+        if (srcIdx < tgtIdx) grid.insertBefore(touchItem, el.nextSibling);
+        else grid.insertBefore(touchItem, el);
+    }
+    
+    touchItem.classList.remove('dragging');
+    touchItem.setAttribute('draggable', 'false');
+    if (touchClone && touchClone.parentNode) touchClone.parentNode.removeChild(touchClone);
+    grid.querySelectorAll('.post-card').forEach(c => c.classList.remove('drag-over'));
+    touchItem = null;
+    touchClone = null;
+
+    const newOrder = [...grid.querySelectorAll('.post-card')].map(c => parseInt(c.dataset.id));
+    POSTS = newOrder.map(id => POSTS.find(p => p.id === id)).filter(Boolean);
+    saveToStorage();
+  });
+}
+
+function handlePostClick(e, id) {
+  if (e.target.closest('.post-act')) return;
+  const p = POSTS.find(x => x.id === id);
+  if (!p) return;
+  if (p.url && p.url.startsWith('http')) window.open(p.url, '_blank');
+  else { openPostModal(id); showToast('Cole o link do Instagram para ativar'); }
+}
+
+// ════════════════════════════════════════════════════════════
+//  BIO & BRAND EDIT
+// ════════════════════════════════════════════════════════════
+function editBrand() {
+  document.getElementById('brandInput1').value = document.getElementById('brandText1').textContent;
+  document.getElementById('brandInput2').value = document.getElementById('brandText2').textContent;
+  document.getElementById('brandWrap').style.display = 'none';
+  document.getElementById('brandEditArea').style.display = 'flex';
+  document.getElementById('brandInput1').focus();
+}
+function saveBrand() {
+  const v1 = document.getElementById('brandInput1').value.trim();
+  const v2 = document.getElementById('brandInput2').value.trim();
+  if (v1 || v2) {
+    document.getElementById('brandText1').textContent = v1;
+    document.getElementById('brandText2').textContent = v2;
+    document.getElementById('brandFooter').textContent = (v1 + ' ' + v2).trim();
+  }
+  document.getElementById('brandWrap').style.display = '';
+  document.getElementById('brandEditArea').style.display = 'none';
+  saveToStorage();
+}
+function cancelBrand() {
+  document.getElementById('brandWrap').style.display = '';
+  document.getElementById('brandEditArea').style.display = 'none';
+}
+
+function editBio() {
+  const txt = document.getElementById('bioText').textContent;
+  const inp = document.getElementById('bioInput');
+  inp.value = txt;
+  document.getElementById('bioCounter').textContent = txt.length + '/300';
+  document.getElementById('bioWrap').style.display = 'none';
+  document.getElementById('bioEditArea').style.display = 'flex';
+  inp.focus(); inp.select();
+}
+function saveBio() {
+  const v = document.getElementById('bioInput').value.trim();
+  if (v != null) document.getElementById('bioText').textContent = v;
+  document.getElementById('bioWrap').style.display = '';
+  document.getElementById('bioEditArea').style.display = 'none';
+  saveToStorage();
+}
+function cancelBio() {
+  document.getElementById('bioWrap').style.display = '';
+  document.getElementById('bioEditArea').style.display = 'none';
+}
+
+// ════════════════════════════════════════════════════════════
+//  BADGE
+// ════════════════════════════════════════════════════════════
+function applyBadgeColor(id) {
+  const c = BADGE_COLORS.find(x => x.id === id);
+  if (!c) return;
+  currentBadgeColor = id;
+  const root = document.documentElement;
+  root.style.setProperty('--bdg-bg', c.bg);
+  root.style.setProperty('--bdg-bdr', c.bdr);
+  root.style.setProperty('--bdg-col', c.col);
+  root.style.setProperty('--bdg-dot', c.dot);
+}
+
+function openBadgeModal() {
+  document.getElementById('badgeInput').value = document.getElementById('badgeText').textContent;
+  document.getElementById('badgeColorGrid').innerHTML = BADGE_COLORS.map(c => `
+    <div class="bdg-opt${c.id === currentBadgeColor ? ' picked' : ''}"
+         id="bco-${c.id}"
+         onclick="pickBadgeColor('${c.id}')"
+         style="background:${c.bg};border-color:${c.id === currentBadgeColor ? 'rgba(255,255,255,.5)' : 'transparent'}">
+      <div class="dot-prev" style="background:${c.dot}"></div>
+      <span style="color:${c.col}">${c.label}</span>
+    </div>`).join('');
+  openModal('badgeModal');
+}
+
+function pickBadgeColor(id) {
+  currentBadgeColor = id;
+  document.querySelectorAll('.bdg-opt').forEach(el => {
+    const ok = el.id === 'bco-' + id;
+    el.classList.toggle('picked', ok);
+    el.style.borderColor = ok ? 'rgba(255,255,255,.5)' : 'transparent';
+  });
+}
+
+function saveBadge() {
+  const txt = document.getElementById('badgeInput').value.trim();
+  if (txt) document.getElementById('badgeText').textContent = txt;
+  applyBadgeColor(currentBadgeColor);
+  saveToStorage();
+  closeModal('badgeModal');
+  showToast('Badge atualizado!');
+}
+
+// ════════════════════════════════════════════════════════════
+//  LINK MODAL
+// ════════════════════════════════════════════════════════════
+function openLinkModal(id) {
+  editLinkId = id || null;
+  customIconImg = null;
+  pickedIcon = 'globe';
+  document.getElementById('linkModalTitle').textContent = id ? 'Editar link' : 'Novo link';
+  // reset icon preview
+  document.getElementById('iconPreview').innerHTML =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>';
+
+  if (id) {
+    const l = LINKS.find(x => x.id === id);
+    document.getElementById('lTitle').value = l.label;
+    document.getElementById('lSub').value   = l.sub || '';
+    document.getElementById('lUrl').value   = l.url;
+    pickedIcon = l.icon || 'globe';
+    if (l.iconImg) {
+      customIconImg = l.iconImg;
+      document.getElementById('iconPreview').innerHTML = `<img src="${l.iconImg}" alt="">`;
+    }
+  } else {
+    ['lTitle', 'lSub', 'lUrl'].forEach(i => document.getElementById(i).value = '');
+  }
+
+  // render icon grid
+  document.getElementById('iconPickerGrid').innerHTML = Object.keys(IC).map(k => `
+    <div class="iopt${k === pickedIcon ? ' picked' : ''}" onclick="pickIcon('${k}')" data-k="${k}" title="${k}">
+      ${iSVG(k)}
+    </div>`).join('');
+
+  openModal('linkModal');
+}
+
+function pickIcon(k) {
+  pickedIcon = k; customIconImg = null;
+  document.querySelectorAll('.iopt').forEach(el => el.classList.toggle('picked', el.dataset.k === k));
+  document.getElementById('iconPreview').innerHTML = iSVG(k);
+  document.getElementById('iconPreview').querySelector('svg').style.stroke = 'var(--red)';
+}
+
+function uploadLinkIcon(input) {
+  const f = input.files[0]; if (!f) return;
+  showToast('Comprimindo ícone...');
+  compressImage(f, 60, (compressedBase64) => {
+    customIconImg = compressedBase64;
+    document.getElementById('iconPreview').innerHTML = `<img src="${compressedBase64}" alt="">`;
+    document.querySelectorAll('.iopt').forEach(el => el.classList.remove('picked'));
+    showToast('Ícone carregado!');
+  });
+  input.value = '';
+}
+
+function saveLink() {
+  const label = document.getElementById('lTitle').value.trim();
+  const sub   = document.getElementById('lSub').value.trim();
+  const url   = document.getElementById('lUrl').value.trim();
+  if (!label || !url) { showToast('Preencha titulo e URL'); return; }
+  const iconImg = customIconImg || null;
+  if (editLinkId) {
+    const l = LINKS.find(x => x.id === editLinkId);
+    Object.assign(l, { icon: pickedIcon, label, sub, url, iconImg });
+  } else {
+    LINKS.push({ id: Date.now(), icon: pickedIcon, label, sub, url, iconImg });
+  }
+  renderLinks(); initDragDrop(); closeModal('linkModal');
+  saveToStorage();
+  showToast(editLinkId ? 'Link atualizado!' : 'Link adicionado!');
+}
+
+// ════════════════════════════════════════════════════════════
+//  POST MODAL
+// ════════════════════════════════════════════════════════════
+function openPostModal(id) {
+  editPostId = id || null; pendingPostImg = null;
+  document.getElementById('postModalTitle').textContent = id ? 'Editar post' : 'Novo post';
+  resetPostImg();
+  if (id) {
+    const p = POSTS.find(x => x.id === id);
+    document.getElementById('pCaption').value = p.caption;
+    document.getElementById('pUrl').value     = p.url || '';
+    document.getElementById('pTag').value     = p.tag;
+    if (p.img) {
+      document.getElementById('postImgZone').innerHTML =
+        `<img src="${p.img}" alt=""><div class="img-overlay-badge">Clique para trocar</div>`;
+    }
+  } else {
+    ['pCaption', 'pUrl', 'pTag'].forEach(i => document.getElementById(i).value = '');
+  }
+  openModal('postModal');
+}
+
+function resetPostImg() {
+  document.getElementById('postImgZone').innerHTML =
+    `<div class="upload-hint">
+       <svg viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.5" stroke-linecap="round">
+         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+         <polyline points="17 8 12 3 7 8"/>
+         <line x1="12" y1="3" x2="12" y2="15"/>
+       </svg>
+       <span>Clique para enviar a imagem do post</span>
+     </div>`;
+}
+
+// ════════════════════════════════════════════════════════════
+//  COMPRESSÃO DE IMAGENS (Evite limite de 1MB do Firestore)
+// ════════════════════════════════════════════════════════════
+function compressImage(file, maxSizeKB, callback) {
+  const r = new FileReader();
+  r.onload = e => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      let w = img.width, h = img.height;
+      const maxDim = maxSizeKB > 100 ? 800 : 300;
+      if (w > maxDim || h > maxDim) {
+        if (w > h) { h = (h / w) * maxDim; w = maxDim; }
+        else       { w = (w / h) * maxDim; h = maxDim; }
+      }
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      
+      let q = 0.9;
+      let dataUrl = canvas.toDataURL('image/jpeg', q);
+      while (dataUrl.length * 0.75 / 1024 > maxSizeKB && q > 0.2) {
+        q -= 0.15;
+        dataUrl = canvas.toDataURL('image/jpeg', q);
+      }
+      callback(dataUrl);
+    };
+    img.src = e.target.result;
+  };
+  r.readAsDataURL(file);
+}
+
+function previewPostImg(input) {
+  const f = input.files[0]; if (!f) return;
+  showToast('Comprimindo imagem...');
+  compressImage(f, 50, (compressedBase64) => {
+    pendingPostImg = compressedBase64;
+    document.getElementById('postImgZone').innerHTML = `<img src="${compressedBase64}" alt=""><div class="img-overlay-badge">Clique para trocar</div>`;
+    showToast('Imagem pronta!');
+  });
+  input.value = '';
+}
+
+function savePost() {
+  const caption = document.getElementById('pCaption').value.trim();
+  const url     = document.getElementById('pUrl').value.trim();
+  const tag     = document.getElementById('pTag').value.trim().toUpperCase() || 'POST';
+  if (!caption) { showToast('Adicione um titulo'); return; }
+  if (!url)     { showToast('Cole o link do Instagram'); return; }
+  if (editPostId) {
+    const p = POSTS.find(x => x.id === editPostId);
+    p.caption = caption; p.url = url; p.tag = tag;
+    if (pendingPostImg) p.img = pendingPostImg;
+  } else {
+    POSTS.push({ id: Date.now(), tag, caption, url, img: pendingPostImg, bg: '#0d0d10', icon: 'camera' });
+  }
+  renderPosts(); closeModal('postModal');
+  saveToStorage();
+  showToast(editPostId ? 'Post atualizado!' : 'Post adicionado!');
+}
+
+// ════════════════════════════════════════════════════════════
+//  AVATAR
+// ════════════════════════════════════════════════════════════
+function uploadAvatar(input) {
+  const f = input.files[0]; if (!f) return;
+  showToast('Comprimindo avatar...');
+  compressImage(f, 100, (compressedBase64) => {
+    const inner = document.getElementById('avatarInner');
+    inner.innerHTML = `<img src="${compressedBase64}" alt="avatar">`;
+    saveToStorage();
+    showToast('Foto atualizada!');
+  });
+  input.value = '';
+}
+
+// ════════════════════════════════════════════════════════════
+//  CONFIRM DELETE
+// ════════════════════════════════════════════════════════════
+function askDelete(type, id, name) {
+  document.getElementById('confirmTitle').textContent = type === 'link' ? 'Excluir link' : 'Excluir post';
+  document.getElementById('confirmMsg').textContent = `Excluir "${name}"? Esta acao nao pode ser desfeita.`;
+  confirmCb = () => {
+    if (type === 'link') { LINKS = LINKS.filter(l => l.id !== id); renderLinks(); }
+    else                 { POSTS = POSTS.filter(p => p.id !== id); renderPosts(); }
+    showToast('Item excluido');
+  };
+  document.getElementById('confirmModal').classList.add('open');
+}
+
+function runConfirm() { if (confirmCb) confirmCb(); closeConfirm(); }
+function closeConfirm() { document.getElementById('confirmModal').classList.remove('open'); confirmCb = null; }
+
+// ════════════════════════════════════════════════════════════
+//  THEME & COLORS & WATERMARK
+// ════════════════════════════════════════════════════════════
+let currentCustomColor = '#C8232C';
+let hideWatermark = false;
+
+function toggleWatermark(val) {
+  hideWatermark = val;
+  const wm = document.getElementById('watermarkEl');
+  if (wm) wm.style.display = val ? 'none' : 'block';
+  saveToStorage();
+  showToast(val ? 'Marca d\'água oculta' : 'Marca d\'água visível');
+}
+
+function darkenHex(hex, percent) {
+  const num = parseInt(hex.replace('#',''), 16) || 0;
+  const amt = Math.round(2.55 * percent);
+  const R = (num >> 16) - amt, G = (num >> 8 & 0x00FF) - amt, B = (num & 0x0000FF) - amt;
+  return '#' + (0x1000000 + (R<255?R<1?0:R:255)*0x10000 + (G<255?G<1?0:G:255)*0x100 + (B<255?B<1?0:B:255)).toString(16).slice(1);
+}
+
+function applyCustomColor(hex) {
+  if (!hex) return;
+  currentCustomColor = hex;
+  const root = document.documentElement;
+  root.style.setProperty('--red', hex);
+  root.style.setProperty('--red-dark', darkenHex(hex, 30));
+  root.style.setProperty('--red-glow', hex + '40');
+  document.getElementById('customColorInput').value = hex;
+  saveToStorage();
+}
+
+let currentBioAlign = 'center';
+function setBioAlign(align) {
+  currentBioAlign = align;
+  document.getElementById('bioText').style.textAlign = align;
+  document.getElementById('bioInput').style.textAlign = align;
+  
+  // Destacar botão ativo do alinhamento (opcional, visual)
+  const btns = document.querySelectorAll('#bioEditArea .act-btn');
+  btns.forEach(b => b.style.background = 'none');
+  const index = ['left','center','right','justify'].indexOf(align);
+  if(index !== -1 && btns[index]) btns[index].style.background = 'var(--border2)';
+}
+
+function setThemeBg(n) {
+  const t = THEMES[n]; if (!t) return;
+  currentTheme = n;
+  const r = document.documentElement;
+  // Set only bg variables, preserve the custom primary color
+  ['--bg','--bg2','--bg3','--bg4','--text','--text2','--text3'].forEach(k => {
+    if (t[k]) r.style.setProperty(k, t[k]);
+  });
+  document.getElementById('bio-root').style.background = t['--bg'];
+  document.querySelectorAll('.swatch').forEach(s => s.classList.remove('active'));
+  const sw = document.getElementById('sw-' + n);
+  if (sw) sw.classList.add('active');
+  saveToStorage();
+  showToast('Tema de fundo aplicado!');
+}
+
+// ════════════════════════════════════════════════════════════
+//  AUTH MODAL
+// ════════════════════════════════════════════════════════════
+function openAuthModal() {
+  const adminBody = document.getElementById('authAdminBody');
+  const loginBody = document.getElementById('authLoginBody');
+  if (isAdmin()) {
+    adminBody.style.display = 'block';
+    loginBody.style.display = 'none';
+    document.getElementById('authTitle').textContent = 'Modo Admin Ativo';
+    document.getElementById('authSubtitle').textContent = 'Voce esta editando esta pagina';
+  } else {
+    adminBody.style.display = 'none';
+    loginBody.style.display = 'flex';
+    document.getElementById('authTitle').textContent = 'Acesso Admin';
+    document.getElementById('authSubtitle').textContent = 'Entre com sua conta CROMOS IT para editar';
+  }
+  document.getElementById('authError').classList.remove('show');
+  document.getElementById('authModal').classList.add('open');
+}
+
+function closeAuthModal() {
+  document.getElementById('authModal').classList.remove('open');
+}
+
+function showAuthError(msg) {
+  const el = document.getElementById('authError');
+  el.textContent = msg; el.classList.add('show');
+}
+
+// ════════════════════════════════════════════════════════════
+//  UTILS
+// ════════════════════════════════════════════════════════════
+function openModal(id) { document.getElementById(id).classList.add('open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), 3000);
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    ['badgeModal','linkModal','postModal','authModal'].forEach(closeModal);
+    closeConfirm();
+    cancelBio();
+    cancelBrand();
+  }
+});
+
+document.getElementById('bioInput').addEventListener('input', function () {
+  document.getElementById('bioCounter').textContent = this.value.length + '/300';
+});
+
+
+// ════════════════════════════════════════════════════════════
+//  PERSISTÊNCIA HÍBRIDA — Firestore (nuvem) + localStorage (offline)
+//  Firestore: fonte principal, sincroniza em qualquer dispositivo
+//  localStorage: fallback offline e carregamento instantâneo
+// ════════════════════════════════════════════════════════════
+
+// ════════════════════════════════════════════════════════════
+
+function getTenantId() {
+  const host = window.location.hostname;
+  if (!host || host === 'localhost' || host === '127.0.0.1') return 'cromosit';
+  if (host === 'bio.cromosit.com') return 'cromosit';
+  return host.replace(/[^a-zA-Z0-9-]/g, '_');
+}
+
+function getStorageKey() {
+  return getTenantId() + '_biolink_v1';
+}
+
+function buildDataSnapshot() {
+  return {
+    links:     LINKS,
+    posts:     POSTS,
+    brand1:    document.getElementById('brandText1')?.textContent || '',
+    brand2:    document.getElementById('brandText2')?.textContent || '',
+    customColor: currentCustomColor,
+    hideWatermark: hideWatermark,
+    bio:       document.getElementById('bioText')?.textContent || '',
+    bioAlign:  currentBioAlign,
+    badgeText: document.getElementById('badgeText')?.textContent || '',
+    badgeColor: currentBadgeColor,
+    avatar:    document.getElementById('avatarInner')?.querySelector('img')?.src || null,
+    theme:     currentTheme,
+    savedAt:   new Date().toISOString(),
+  };
+}
+
+function saveToStorage() {
+  const data = buildDataSnapshot();
+  // 1. Sempre salva no localStorage
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch(e) {}
+
+  // 2. Salva no Firestore via funções expostas pelo módulo
+  const _db   = window._db;
+  const _user = window._currentUser;
+  const _admins = window._adminEmails || [];
+  if (_db && _user && _admins.includes(_user.email)) {
+    window._fsSetDoc(window._fsDoc(_db, 'biolink', getTenantId()), data)
+      .then(() => console.log('[BioLink] ✅ Nuvem sincronizada:', new Date().toLocaleTimeString()))
+      .catch(e => console.warn('[BioLink] Firestore save erro:', e));
+  } else {
+    console.warn('[BioLink] Firestore não disponível — salvo apenas localmente. User:', _user?.email);
+  }
+}
+
+
+
+async function loadFromFirestore() {
+  const _db = window._db;
+  if (!_db) return false;
+  try {
+    const snap = await window._fsGetDoc(window._fsDoc(_db, 'biolink', getTenantId()));
+    if (snap.exists()) {
+      applyData(snap.data());
+      try { localStorage.setItem(getStorageKey(), JSON.stringify(snap.data())); } catch(e) {}
+      console.log('[BioLink] Dados carregados da nuvem ✅', getTenantId());
+      return true;
+    }
+  } catch(e) { console.warn('[BioLink] Firestore load erro:', e); }
+  return false;
+}
+
+function startFirestoreListener() {
+  const _db = window._db;
+  if (!_db || window._fsListenerActive) return;
+  window._fsListenerActive = true;
+  window._fsOnSnapshot(window._fsDoc(_db, 'biolink', getTenantId()), (snap) => {
+    if (snap.exists()) {
+      applyData(snap.data());
+      try { localStorage.setItem(getStorageKey(), JSON.stringify(snap.data())); } catch(e) {}
+      console.log('[BioLink] Dados atualizados em tempo real ✅');
+    }
+  }, e => { console.warn('[BioLink] Listener erro:', e); window._fsListenerActive = false; });
+}
+
+function clearStorage() {
+  localStorage.removeItem(getStorageKey());
+  showToast('Dados resetados!');
+  location.reload();
+}
+
+async function factoryReset() {
+  if (!confirm('ATENÇÃO: Isso apagará todas as suas edições e voltará a página para o design original da Cromos IT. Tem certeza?')) return;
+  
+  localStorage.removeItem(getStorageKey());
+  
+  const _db = window._db;
+  if (_db) {
+    try {
+      await window._fsDeleteDoc(window._fsDoc(_db, 'biolink', getTenantId()));
+    } catch(e) { console.warn(e); }
+  }
+  
+  location.reload();
+}
+
+let _lastDataSnapshotStr = '';
+
+function applyData(data) {
+  if (!data) return false;
+  
+  // Evitar re-renderização completa e "piscadas" se nada mudou
+  const dataWithoutSaveTime = { ...data };
+  delete dataWithoutSaveTime.savedAt;
+  const newStr = JSON.stringify(dataWithoutSaveTime);
+  if (_lastDataSnapshotStr === newStr) {
+    return true; 
+  }
+  _lastDataSnapshotStr = newStr;
+
+  if (data.links && data.links.length) { LINKS = data.links; renderLinks(); initDragDrop(); }
+  if (data.posts && data.posts.length) { POSTS = data.posts; renderPosts(); }
+  
+  if (data.bio) { const el = document.getElementById('bioText'); if (el) el.textContent = data.bio; }
+  if (data.bioAlign) { setBioAlign(data.bioAlign); } else { setBioAlign('center'); }
+  
+  if (data.badgeText) { const el = document.getElementById('badgeText'); if (el) el.textContent = data.badgeText; }
+  if (data.badgeColor) applyBadgeColor(data.badgeColor);
+  if (data.avatar) {
+    const inner = document.getElementById('avatarInner');
+    if (inner) {
+      inner.innerHTML = '';
+      const img = document.createElement('img');
+      img.src = data.avatar; img.alt = 'avatar';
+      inner.appendChild(img);
+    }
+  }
+  if (data.brand1 !== undefined) {
+    document.getElementById('brandText1').textContent = data.brand1;
+    document.getElementById('brandText2').textContent = data.brand2;
+    document.getElementById('brandFooter').textContent = (data.brand1 + ' ' + data.brand2).trim();
+  }
+  
+  if (data.hideWatermark !== undefined) {
+    hideWatermark = data.hideWatermark;
+    const ck = document.getElementById('hideWatermarkCheck');
+    if (ck) ck.checked = hideWatermark;
+    const wm = document.getElementById('watermarkEl');
+    if (wm) wm.style.display = hideWatermark ? 'none' : 'block';
+  }
+
+  if (data.theme) { currentTheme = data.theme; setThemeBg(data.theme); }
+  if (data.customColor) { applyCustomColor(data.customColor); }
+  
+  return true;
+}
+
+function restoreFromStorage() {
+  try {
+    const raw = localStorage.getItem(getStorageKey());
+    if (raw) {
+      const data = JSON.parse(raw);
+      console.log('[BioLink] Restaurando do localStorage:', data.savedAt);
+      return applyData(data);
+    }
+  } catch(e) { }
+  console.log('[BioLink] Sem dados salvos — usando padrões');
+  return false;
+}
+
+
+// ════════════════════════════════════════════════════════════
+//  INIT
+// ════════════════════════════════════════════════════════════
+// Restaurar dados salvos (se existirem)
+restoreFromStorage();
+
+// Renderizar com os dados restaurados (ou padrões)
+applyBadgeColor(currentBadgeColor);
+renderLinks();
+renderPosts();
+// Iniciar drag&drop quando entrar em modo admin
+const _observer = new MutationObserver(() => {
+  if (isAdmin()) initDragDrop();
+});
+_observer.observe(document.getElementById('bio-root'), { attributes: true, attributeFilter: ['class'] });
+</script>
+
+</body>
+</html>
