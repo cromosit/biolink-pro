@@ -1738,6 +1738,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
     <div class="admin-tools-bar">
       <button class="add-btn" onclick="openAnalyticsModal()">&#128202; Analytics &amp; CSV</button>
       <button class="add-btn" onclick="toggleCampaignPreview()">&#128065; Pré-visualizar Rascunhos</button>
+      <button class="add-btn" onclick="applyV2Links()">&#10024; Aplicar 6 Links V2.0</button>
     </div>
   </div><!-- /header -->
 
@@ -2259,7 +2260,28 @@ let previewDraftCampaigns = false;
 
 function toggleCampaignPreview() {
   previewDraftCampaigns = !previewDraftCampaigns;
-  renderCampaignSpotlight();
+  function applyV2Links() {
+  if (!isAdmin()) return;
+  CATEGORIES = [
+    { id: 'cat_carreira',    title: 'Desenvolva sua carreira', order: 1, active: true },
+    { id: 'cat_empresas',    title: 'Soluções para empresas',  order: 2, active: true },
+    { id: 'cat_atendimento', title: '',                        order: 3, active: true },
+  ];
+  LINKS = [
+    {id:1, categoryId:'cat_carreira',    icon:'grad',   label:'CROMOS Academy',             sub:'Academias, cursos e especializações SAP',    url:'https://cromosit.com',                              iconImg:null, order:1, active:true, featured:true,  tracking:true},
+    {id:2, categoryId:'cat_carreira',    icon:'target', label:'Diagnóstico de Carreira SAP',sub:'Descubra seu próximo passo profissional',    url:'https://wa.me/554195065028?text=CARREIRA%20BIO',    iconImg:null, order:2, active:true, featured:false, tracking:true},
+    {id:3, categoryId:'cat_carreira',    icon:'users',  label:'Comunidade SAP',             sub:'Conhecimento, networking e oportunidades',   url:'https://wa.me/554195065028?text=COMUNIDADE%20BIO',  iconImg:null, order:3, active:true, featured:false, tracking:true},
+    {id:4, categoryId:'cat_empresas',    icon:'brief',  label:'Consultoria SAP',            sub:'Consultoria, AMS e treinamentos In Company', url:'https://cromosit.com.br',                           iconImg:null, order:4, active:true, featured:false, tracking:true},
+    {id:5, categoryId:'cat_empresas',    icon:'search', label:'Hunting e Outsourcing SAP',  sub:'Especialistas para sua empresa e projetos',  url:'https://wa.me/554195065028?text=HUNTING%20BIO',     iconImg:null, order:5, active:true, featured:false, tracking:true},
+    {id:6, categoryId:'cat_atendimento', icon:'wa',     label:'Fale com um especialista',   sub:'Atendimento comercial personalizado',        url:'https://wa.me/554195065028?text=ATENDIMENTO%20BIO', iconImg:null, order:6, active:true, featured:false, tracking:true},
+  ];
+  renderLinks();
+  initDragDrop();
+  saveToStorage();
+  showToast('6 Links V2.0 aplicados! Banners preservados.');
+}
+
+renderCampaignSpotlight();
   showToast(previewDraftCampaigns ? 'Pré-visualização de rascunhos ativada' : 'Pré-visualização desativada');
 }
 
@@ -2434,6 +2456,27 @@ function exportAnalyticsCSV() {
   a.download = `cromos-biolink-analytics-${period}.csv`;
   a.click();
   showToast('CSV exportado!');
+}
+
+function applyV2Links() {
+  if (!isAdmin()) return;
+  CATEGORIES = [
+    { id: 'cat_carreira',    title: 'Desenvolva sua carreira', order: 1, active: true },
+    { id: 'cat_empresas',    title: 'Soluções para empresas',  order: 2, active: true },
+    { id: 'cat_atendimento', title: '',                        order: 3, active: true },
+  ];
+  LINKS = [
+    {id:1, categoryId:'cat_carreira',    icon:'grad',   label:'CROMOS Academy',             sub:'Academias, cursos e especializações SAP',    url:'https://cromosit.com',                              iconImg:null, order:1, active:true, featured:true,  tracking:true},
+    {id:2, categoryId:'cat_carreira',    icon:'target', label:'Diagnóstico de Carreira SAP',sub:'Descubra seu próximo passo profissional',    url:'https://wa.me/554195065028?text=CARREIRA%20BIO',    iconImg:null, order:2, active:true, featured:false, tracking:true},
+    {id:3, categoryId:'cat_carreira',    icon:'users',  label:'Comunidade SAP',             sub:'Conhecimento, networking e oportunidades',   url:'https://wa.me/554195065028?text=COMUNIDADE%20BIO',  iconImg:null, order:3, active:true, featured:false, tracking:true},
+    {id:4, categoryId:'cat_empresas',    icon:'brief',  label:'Consultoria SAP',            sub:'Consultoria, AMS e treinamentos In Company', url:'https://cromosit.com.br',                           iconImg:null, order:4, active:true, featured:false, tracking:true},
+    {id:5, categoryId:'cat_empresas',    icon:'search', label:'Hunting e Outsourcing SAP',  sub:'Especialistas para sua empresa e projetos',  url:'https://wa.me/554195065028?text=HUNTING%20BIO',     iconImg:null, order:5, active:true, featured:false, tracking:true},
+    {id:6, categoryId:'cat_atendimento', icon:'wa',     label:'Fale com um especialista',   sub:'Atendimento comercial personalizado',        url:'https://wa.me/554195065028?text=ATENDIMENTO%20BIO', iconImg:null, order:6, active:true, featured:false, tracking:true},
+  ];
+  renderLinks();
+  initDragDrop();
+  saveToStorage();
+  showToast('6 Links V2.0 aplicados! Banners preservados.');
 }
 
 renderCampaignSpotlight();
