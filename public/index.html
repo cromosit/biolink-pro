@@ -1611,6 +1611,45 @@ html, body {
   text-align: center; font-size: 11px; color: var(--text3);
   padding: 10px 0 24px; line-height: 1.6;
 }
+/* ── FASE 02: CAMPANHAS & ANALYTICS ── */
+.campaign-spotlight {
+  margin: 0 0 18px; border-radius: 14px; overflow: hidden;
+  background: linear-gradient(135deg, #1b1012 0%, #2a1216 100%);
+  border: 1px solid rgba(200,35,44,0.45);
+  padding: 16px; position: relative;
+}
+.campaign-spotlight.draft-preview { border-style: dashed; border-color: #f59e0b; }
+.campaign-badge {
+  display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; padding: 3px 8px; border-radius: 20px;
+  background: rgba(200,35,44,0.22); color: #ff8a90; margin-bottom: 8px;
+}
+.campaign-title { font-size: 16px; font-weight: 800; color: #fff; margin: 0 0 4px; }
+.campaign-sub { font-size: 13px; font-weight: 600; color: #f0f0f2; margin: 0 0 4px; }
+.campaign-desc { font-size: 12px; color: var(--text2); margin: 0 0 12px; line-height: 1.4; }
+.campaign-cta {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: var(--red); color: #fff; font-size: 12px; font-weight: 700;
+  padding: 9px 16px; border-radius: 8px; text-decoration: none;
+}
+.admin-tools-bar {
+  display: none; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px;
+}
+.is-admin .admin-tools-bar { display: flex; }
+.kpi-grid {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 12px 0;
+}
+.kpi-card {
+  background: var(--bg3); border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 10px; padding: 12px; text-align: center;
+}
+.kpi-val { font-size: 20px; font-weight: 800; color: var(--text); }
+.kpi-lbl { font-size: 11px; color: var(--text2); margin-top: 2px; }
+.analytics-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+.analytics-table th, .analytics-table td {
+  text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+.analytics-table th { color: var(--text2); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -1694,9 +1733,15 @@ html, body {
     <p class="admin-hint-bar" id="adminHintBar">
       Modo Admin &bull; Passe o mouse nos cards para editar &bull; Clique nos textos para editar
     </p>
+    <div class="admin-tools-bar">
+      <button class="add-btn" onclick="openAnalyticsModal()">&#128202; Analytics &amp; CSV</button>
+      <button class="add-btn" onclick="toggleCampaignPreview()">&#128065; Pré-visualizar Rascunhos</button>
+    </div>
   </div><!-- /header -->
 
   <div class="divider"></div>
+
+  <div id="campaignSpotlight"></div>
 
   <!-- ── LINKS ── -->
   <div class="links-section">
@@ -1775,6 +1820,29 @@ html, body {
 
 <!-- ════ MODAL POST ════ -->
 
+
+<!-- ════ ANALYTICS MODAL ════ -->
+<div class="modal-overlay" id="analyticsModal" onclick="if(event.target===this)closeModal('analyticsModal')">
+  <div class="modal" style="max-width:520px;width:92%">
+    <div class="modal-head">
+      <span>Growth Analytics</span>
+      <button class="modal-close" onclick="closeModal('analyticsModal')">&times;</button>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:10px;">
+      <select id="analyticsPeriod" onchange="renderAnalyticsDashboard()" style="background:var(--bg3);color:var(--text);border:1px solid rgba(255,255,255,0.1);padding:6px 10px;border-radius:8px;font-size:12px;">
+        <option value="today">Hoje</option>
+        <option value="yesterday">Ontem</option>
+        <option value="7d" selected>Últimos 7 dias</option>
+        <option value="30d">Últimos 30 dias</option>
+        <option value="month">Mês atual</option>
+        <option value="all">Todo o período</option>
+      </select>
+      <button class="btn-save" style="padding:6px 12px;font-size:12px" onclick="exportAnalyticsCSV()">&#8681; Exportar CSV</button>
+    </div>
+    <div class="kpi-grid" id="analyticsKpis"></div>
+    <div id="analyticsBreakdown"></div>
+  </div>
+</div>
 
 <!-- ════ CONFIRM ════ -->
 
@@ -2104,8 +2172,9 @@ function renderLinks() {
     renderedIds.add(l.id);
     const isActive = l.active !== false;
     if (!isActive && !adm) return '';
+    const destUrl = appendUTMs(l.url);
     return `
-    <a href="${l.url}" target="_blank" rel="noopener" class="link-card${l.featured ? ' featured' : ''}${!isActive ? ' inactive' : ''}" draggable="false" data-id="${l.id}">
+    <a href="${destUrl}" target="_blank" rel="noopener" class="link-card${l.featured ? ' featured' : ''}${!isActive ? ' inactive' : ''}" draggable="false" data-id="${l.id}" onclick="trackClickEvent('${l.id}',null,'${destUrl}')">
       <div class="drag-handle" title="Arrastar para reordenar" onmousedown="event.preventDefault()">
         <svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
           <circle cx="5" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/>
@@ -2164,6 +2233,209 @@ function renderSocials() {
     .map(s => `<a href="${s.url}" target="_blank" rel="noopener" class="social-btn" title="${s.name}" aria-label="${s.name}">${socialIcons[s.id] || iSVG('globe')}</a>`)
     .join('');
 }
+
+// ════════════════════════════════════════════════════════════
+//  FASE 02: CAMPANHAS, UTMs & ANALYTICS
+// ════════════════════════════════════════════════════════════
+let CAMPAIGNS = [
+  {
+    id: 'camp_natal_2026',
+    internalName: 'Natal de Oportunidades 2026',
+    title: 'Natal de Oportunidades 2026',
+    subtitle: 'O seu 2027 começa agora.',
+    description: 'Conheça nossas oportunidades de Natal.',
+    ctaText: 'Conhecer oportunidades',
+    url: 'https://cromosit.com',
+    startAt: '2026-12-01T00:00:00-03:00',
+    endAt: '2026-12-31T23:59:59-03:00',
+    status: 'rascunho', // rascunho | agendada | ativa | encerrada
+    priority: 1,
+    utmCampaign: 'natal_oportunidades_2026'
+  }
+];
+let previewDraftCampaigns = false;
+
+function toggleCampaignPreview() {
+  previewDraftCampaigns = !previewDraftCampaigns;
+  renderCampaignSpotlight();
+  showToast(previewDraftCampaigns ? 'Pré-visualização de rascunhos ativada' : 'Pré-visualização desativada');
+}
+
+function getActiveCampaign() {
+  const now = Date.now();
+  const candidates = CAMPAIGNS.filter(c => {
+    if (previewDraftCampaigns && isAdmin() && c.status === 'rascunho') return true;
+    if (c.status === 'rascunho' || c.status === 'encerrada') return false;
+    const start = c.startAt ? Date.parse(c.startAt) : 0;
+    const end   = c.endAt ? Date.parse(c.endAt) : Infinity;
+    return now >= start && now <= end;
+  });
+  candidates.sort((a, b) => (a.priority || 99) - (b.priority || 99));
+  return candidates[0] || null;
+}
+
+function renderCampaignSpotlight() {
+  const el = document.getElementById('campaignSpotlight');
+  if (!el) return;
+  const camp = getActiveCampaign();
+  if (!camp) { el.innerHTML = ''; return; }
+  const isDraft = camp.status === 'rascunho';
+  const targetUrl = appendUTMs(camp.url, { utm_campaign: camp.utmCampaign });
+  el.innerHTML = `
+    <div class="campaign-spotlight${isDraft ? ' draft-preview' : ''}">
+      <span class="campaign-badge">${isDraft ? 'RASCUNHO (PRÉ-VISUALIZAÇÃO)' : 'CAMPANHA EM DESTAQUE'}</span>
+      <h3 class="campaign-title">${camp.title}</h3>
+      ${camp.subtitle ? `<p class="campaign-sub">${camp.subtitle}</p>` : ''}
+      ${camp.description ? `<p class="campaign-desc">${camp.description}</p>` : ''}
+      <a href="${targetUrl}" target="_blank" rel="noopener" class="campaign-cta" onclick="trackClickEvent('campaign_${camp.id}','${camp.id}','${targetUrl}')">
+        ${camp.ctaText || 'Saiba mais'} &#8250;
+      </a>
+    </div>`;
+}
+
+function getInboundUTMs() {
+  const p = new URLSearchParams(window.location.search);
+  const utms = {};
+  ['utm_source','utm_medium','utm_campaign','utm_content','utm_term'].forEach(k => {
+    const v = p.get(k);
+    if (v) utms[k] = v;
+  });
+  return utms;
+}
+
+function appendUTMs(rawUrl, extraUtms = {}) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.hostname.includes('wa.me') || u.hostname.includes('whatsapp.com')) return rawUrl;
+    const merged = { ...extraUtms, ...getInboundUTMs() };
+    Object.entries(merged).forEach(([k, v]) => {
+      if (v && !u.searchParams.has(k)) u.searchParams.set(k, v);
+    });
+    return u.toString();
+  } catch (e) {
+    return rawUrl;
+  }
+}
+
+function getSessionId() {
+  let sid = sessionStorage.getItem('cromos_bio_sid');
+  if (!sid) {
+    sid = 's_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    sessionStorage.setItem('cromos_bio_sid', sid);
+  }
+  return sid;
+}
+
+function getAnalyticsStore() {
+  try { return JSON.parse(localStorage.getItem('cromos_bio_analytics_v1') || '{"views":[],"clicks":[]}'); }
+  catch (e) { return { views: [], clicks: [] }; }
+}
+
+function saveAnalyticsEvent(type, payload) {
+  try {
+    const store = getAnalyticsStore();
+    store[type].push(payload);
+    if (store[type].length > 2000) store[type] = store[type].slice(-2000);
+    localStorage.setItem('cromos_bio_analytics_v1', JSON.stringify(store));
+  } catch (e) {}
+}
+
+function trackPageView() {
+  try {
+    saveAnalyticsEvent('views', {
+      id: 'pv_' + Date.now(),
+      ts: new Date().toISOString(),
+      sid: getSessionId(),
+      ref: document.referrer || 'direct',
+      utms: getInboundUTMs(),
+      device: /Mobi|Android/i.test(navigator.userAgent) ? 'mobile' : 'desktop'
+    });
+  } catch (e) {}
+}
+
+function trackClickEvent(linkId, campaignId, targetUrl) {
+  try {
+    saveAnalyticsEvent('clicks', {
+      id: 'ck_' + Date.now(),
+      linkId: String(linkId),
+      campaignId: campaignId || null,
+      ts: new Date().toISOString(),
+      sid: getSessionId(),
+      utms: getInboundUTMs(),
+      targetUrl: targetUrl
+    });
+  } catch (e) {}
+}
+
+function filterByPeriod(items, period) {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return items.filter(item => {
+    const t = Date.parse(item.ts);
+    if (period === 'today') return t >= startOfToday;
+    if (period === 'yesterday') return t >= startOfToday - 86400000 && t < startOfToday;
+    if (period === '7d') return t >= now.getTime() - 7 * 86400000;
+    if (period === '30d') return t >= now.getTime() - 30 * 86400000;
+    if (period === 'month') return t >= new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    return true;
+  });
+}
+
+function openAnalyticsModal() {
+  renderAnalyticsDashboard();
+  openModal('analyticsModal');
+}
+
+function renderAnalyticsDashboard() {
+  const period = document.getElementById('analyticsPeriod')?.value || '7d';
+  const store = getAnalyticsStore();
+  const views = filterByPeriod(store.views, period);
+  const clicks = filterByPeriod(store.clicks, period);
+  const sessions = new Set(views.map(v => v.sid));
+  const clickSessions = new Set(clicks.map(c => c.sid));
+  const engRate = sessions.size ? ((clickSessions.size / sessions.size) * 100).toFixed(1) + '%' : '0%';
+
+  document.getElementById('analyticsKpis').innerHTML = `
+    <div class="kpi-card"><div class="kpi-val">${views.length}</div><div class="kpi-lbl">Visualizações</div></div>
+    <div class="kpi-card"><div class="kpi-val">${sessions.size}</div><div class="kpi-lbl">Sessões</div></div>
+    <div class="kpi-card"><div class="kpi-val">${clicks.length}</div><div class="kpi-lbl">Cliques</div></div>
+    <div class="kpi-card"><div class="kpi-val">${engRate}</div><div class="kpi-lbl">Taxa de Engajamento</div></div>
+  `;
+
+  const byLink = {};
+  clicks.forEach(c => { byLink[c.linkId] = (byLink[c.linkId] || 0) + 1; });
+  const rows = Object.entries(byLink).sort((a, b) => b[1] - a[1]).map(([id, count]) => {
+    const l = LINKS.find(x => String(x.id) === id);
+    return `<tr><td>${l ? l.label : id}</td><td><strong>${count}</strong></td></tr>`;
+  }).join('') || '<tr><td colspan="2" style="color:var(--text3)">Nenhum clique registrado no período.</td></tr>';
+
+  document.getElementById('analyticsBreakdown').innerHTML = `
+    <table class="analytics-table">
+      <thead><tr><th>Link / Destino</th><th>Cliques</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+function exportAnalyticsCSV() {
+  const period = document.getElementById('analyticsPeriod')?.value || '7d';
+  const store = getAnalyticsStore();
+  const clicks = filterByPeriod(store.clicks, period);
+  const header = 'id,data_hora,sessao,link_id,campanha_id,utm_source,utm_medium,utm_campaign,destino\n';
+  const lines = clicks.map(c => [
+    c.id, c.ts, c.sid, c.linkId, c.campaignId || '',
+    c.utms?.utm_source || '', c.utms?.utm_medium || '', c.utms?.utm_campaign || '',
+    `"${(c.targetUrl || '').replace(/"/g, '""')}"`
+  ].join(','));
+  const blob = new Blob([header + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `cromos-biolink-analytics-${period}.csv`;
+  a.click();
+  showToast('CSV exportado!');
+}
+
+renderCampaignSpotlight();
+trackPageView();
 
 // ════════════════════════════════════════════════════════════
 //  RENDER POSTS
