@@ -1604,8 +1604,16 @@ html, body {
   text-align: center; font-size: 11px; color: var(--text3);
   padding: 10px 0 24px; line-height: 1.6;
 }
-/* ── FASE 02: CAMPANHAS & ANALYTICS ── */
+/* ── FASE 02 & V2.1 P0: CAMPANHAS, ANALYTICS & REFINO VISUAL APPLE ── */
 html, body { overflow-x: hidden; max-width: 100%; }
+.badge { display: none !important; }
+.watermark-link { display: none !important; }
+.links-list { gap: 12px !important; }
+.cat-group { display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; }
+.link-card {
+  border-radius: 12px !important;
+  box-shadow: none !important;
+}
 .modal-overlay {
   display: none; position: fixed; inset: 0;
   background: rgba(0,0,0,0.75); z-index: 9999;
@@ -2043,6 +2051,8 @@ html, body { overflow-x: hidden; max-width: 100%; }
 //  ICONS SVG LIBRARY
 // ════════════════════════════════════════════════════════════
 const IC = {
+  brief:    '<path d="M20 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>',
+  search:   '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
   globe:    '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
   phone:    '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.61 3.18 2 2 0 0 1 3.6 1h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L7.91 8.87a16 16 0 0 0 6.22 6.22l1.03-.94a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
   grad:     '<path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>',
