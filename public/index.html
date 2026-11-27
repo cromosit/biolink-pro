@@ -2371,17 +2371,19 @@ function trackPageView() {
 }
 
 function trackClickEvent(linkId, campaignId, targetUrl) {
-  try {
-    saveAnalyticsEvent('clicks', {
-      id: 'ck_' + Date.now(),
-      linkId: String(linkId),
-      campaignId: campaignId || null,
-      ts: new Date().toISOString(),
-      sid: getSessionId(),
-      utms: getInboundUTMs(),
-      targetUrl: targetUrl
-    });
-  } catch (e) {}
+  setTimeout(() => {
+    try {
+      saveAnalyticsEvent('clicks', {
+        id: 'ck_' + Date.now(),
+        linkId: String(linkId),
+        campaignId: campaignId || null,
+        ts: new Date().toISOString(),
+        sid: getSessionId(),
+        utms: getInboundUTMs(),
+        targetUrl: targetUrl
+      });
+    } catch (e) {}
+  }, 0);
 }
 
 function filterByPeriod(items, period) {
