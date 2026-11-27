@@ -1577,7 +1577,41 @@ html, body {
   margin: 0 0 10px 4px;
 }
 .link-card.featured {
-  /* Mantem o mesmo estilo escuro padrao dos demais cards */
+  background: #C8232C !important;
+  border-color: #C8232C !important;
+  color: #ffffff !important;
+}
+.link-card.featured .link-label { color: #ffffff !important; }
+.link-card.featured .link-sub { color: rgba(255,255,255,0.88) !important; }
+.link-card.featured .link-icon { background: rgba(255,255,255,0.16) !important; color: #ffffff !important; }
+.link-card.featured .link-icon svg { stroke: #ffffff !important; }
+.link-card.featured .link-arrow { color: rgba(255,255,255,0.85) !important; }
+.link-card.cta-dark {
+  background: #111113 !important;
+  border-color: #111113 !important;
+  color: #ffffff !important;
+}
+.link-card.cta-dark .link-label { color: #ffffff !important; }
+.link-card.cta-dark .link-sub { color: rgba(255,255,255,0.75) !important; }
+.link-card.cta-dark .link-icon { background: rgba(255,255,255,0.12) !important; color: #ffffff !important; }
+.link-card.cta-dark .link-icon svg { stroke: #ffffff !important; }
+.link-card.cta-dark .link-arrow { color: rgba(255,255,255,0.85) !important; }
+.trust-section {
+  margin: 26px 0 22px; padding: 20px 0;
+  border-top: 1px solid rgba(128,128,128,0.18);
+  border-bottom: 1px solid rgba(128,128,128,0.18);
+  text-align: center;
+}
+.trust-title { font-size: 15px; font-weight: 800; color: var(--text); margin: 0 0 4px; }
+.trust-sub { font-size: 12px; color: var(--text2); margin: 0 0 14px; }
+.trust-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+}
+.trust-pill {
+  background: var(--bg2); border: 1px solid rgba(128,128,128,0.15);
+  border-radius: 8px; padding: 10px 6px;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.05em;
+  color: var(--text2); text-transform: uppercase;
 }
 .link-card.inactive { opacity: 0.45; border-style: dashed; }
 .header-meta {
@@ -1759,6 +1793,20 @@ html, body { overflow-x: hidden; max-width: 100%; }
       </button>
     </div>
     <div class="links-list" id="linksList"></div>
+  </div>
+
+  <!-- ── PROVA SOCIAL (V2.1) ── -->
+  <div class="trust-section">
+    <h3 class="trust-title">Experiência que gera confiança.</h3>
+    <p class="trust-sub">Empresas que fazem parte da nossa trajetória</p>
+    <div class="trust-grid">
+      <div class="trust-pill">BUTANTAN</div>
+      <div class="trust-pill">T-SYSTEMS</div>
+      <div class="trust-pill">JOHN DEERE</div>
+      <div class="trust-pill">TCS</div>
+      <div class="trust-pill">GRUPO POSITIVO</div>
+      <div class="trust-pill">RHI MAGNESITA</div>
+    </div>
   </div>
 
   <!-- ── POSTS ── -->
@@ -2178,9 +2226,11 @@ function renderLinks() {
     renderedIds.add(l.id);
     const isActive = l.active !== false;
     if (!isActive && !adm) return '';
+    const isDiag = l.id === 2 || /diagn[oó]stico/i.test(l.label);
+    const isSpec = l.id === 6 || /especialista/i.test(l.label);
     const destUrl = appendUTMs(l.url);
     return `
-    <a href="${destUrl}" target="_blank" rel="noopener" class="link-card${l.featured ? ' featured' : ''}${!isActive ? ' inactive' : ''}" draggable="false" data-id="${l.id}" onclick="trackClickEvent('${l.id}',null,'${destUrl}')">
+    <a href="${destUrl}" target="_blank" rel="noopener" class="link-card${isDiag ? ' featured' : ''}${isSpec ? ' cta-dark' : ''}${!isActive ? ' inactive' : ''}" draggable="false" data-id="${l.id}" onclick="trackClickEvent('${l.id}',null,'${destUrl}')">
       <div class="drag-handle" title="Arrastar para reordenar" onmousedown="event.preventDefault()">
         <svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
           <circle cx="5" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/>
