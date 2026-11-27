@@ -1612,6 +1612,13 @@ html, body {
   padding: 10px 0 24px; line-height: 1.6;
 }
 /* ── FASE 02: CAMPANHAS & ANALYTICS ── */
+html, body { overflow-x: hidden; max-width: 100%; }
+.modal-overlay {
+  display: none; position: fixed; inset: 0;
+  background: rgba(0,0,0,0.75); z-index: 9999;
+  align-items: center; justify-content: center; padding: 16px;
+}
+.modal-overlay.open { display: flex; }
 .campaign-spotlight {
   margin: 0 0 18px; border-radius: 14px; overflow: hidden;
   background: linear-gradient(135deg, #1b1012 0%, #2a1216 100%);
@@ -1695,11 +1702,6 @@ html, body {
     <div class="bio-wrap" id="bioWrap" onclick="if(isAdmin())editBio()">
       <span class="bio-text" id="bioText">CONSULTORIA &amp; TREINAMENTOS SAP</span>
       <span class="bio-edit-hint">&#9998;</span>
-    </div>
-    <div class="header-headline">Evolua sua carreira e seu negócio com SAP.</div>
-    <div class="header-meta">
-      <span>SAP Partner | Open Ecosystem</span>
-      <span>+16 anos de experiência SAP</span>
     </div>
 
     <div id="bioEditArea">
