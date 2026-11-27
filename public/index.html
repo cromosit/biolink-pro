@@ -1568,6 +1568,49 @@ html, body {
 }
 
 .footer strong { color: var(--red); }
+/* ── FASE 01: CATEGORIAS, DESTAQUE, REDES SOCIAIS & RODAPÉ ── */
+.cat-group { margin-bottom: 18px; }
+.cat-header {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--text2);
+  margin: 0 0 10px 4px;
+}
+.link-card.featured {
+  background: var(--red) !important;
+  border-color: var(--red) !important;
+  color: #ffffff !important;
+}
+.link-card.featured .link-label { color: #ffffff !important; }
+.link-card.featured .link-sub { color: rgba(255,255,255,0.88) !important; }
+.link-card.featured .link-icon { background: rgba(255,255,255,0.16) !important; color: #ffffff !important; }
+.link-card.featured .link-icon svg { stroke: #ffffff !important; }
+.link-card.featured .link-arrow { color: rgba(255,255,255,0.85) !important; }
+.link-card.inactive { opacity: 0.45; border-style: dashed; }
+.header-meta {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  margin-top: 6px; font-size: 12px; color: var(--text2);
+}
+.header-headline {
+  font-size: 15px; font-weight: 700; color: var(--text);
+  margin-top: 8px; text-align: center;
+}
+.social-row {
+  display: flex; align-items: center; justify-content: center; gap: 18px;
+  margin: 26px 0 14px;
+}
+.social-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; border-radius: 50%;
+  color: var(--text2); background: var(--bg2); border: 1px solid rgba(255,255,255,0.06);
+  transition: transform 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.social-btn:hover { transform: translateY(-2px); color: var(--text); border-color: var(--red); }
+.social-btn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+.footer-inst {
+  text-align: center; font-size: 11px; color: var(--text3);
+  padding: 10px 0 24px; line-height: 1.6;
+}
 </style>
 </head>
 <body>
@@ -1595,7 +1638,7 @@ html, body {
     </div>
 
     <div class="brand-wrap" id="brandWrap" onclick="if(isAdmin())editBrand()">
-      <h1 class="brand"><span id="brandText1" style="color:var(--text)">CROMOS</span> <span id="brandText2" style="color:var(--red)">IT</span></h1>
+      <h1 class="brand"><span id="brandText1" style="color:var(--text)">cromos</span><span id="brandText2" style="color:var(--red)">it</span></h1>
       <span class="bio-edit-hint admin-only">&#9998;</span>
     </div>
 
@@ -1611,8 +1654,13 @@ html, body {
     </div>
 
     <div class="bio-wrap" id="bioWrap" onclick="if(isAdmin())editBio()">
-      <span class="bio-text" id="bioText">Consultoria &amp; Treinamentos SAP &middot; +15 anos</span>
+      <span class="bio-text" id="bioText">CONSULTORIA &amp; TREINAMENTOS SAP</span>
       <span class="bio-edit-hint">&#9998;</span>
+    </div>
+    <div class="header-headline">Evolua sua carreira e seu negócio com SAP.</div>
+    <div class="header-meta">
+      <span>SAP Partner | Open Ecosystem</span>
+      <span>+16 anos de experiência SAP</span>
     </div>
 
     <div id="bioEditArea">
@@ -1710,7 +1758,11 @@ html, body {
     </a>
   </div>
 
-  <div class="footer">&copy; 2026 <strong id="brandFooter">CROMOS IT</strong> &middot; <span onclick="openAuthModal()" style="cursor:pointer;opacity:0.9;font-weight:bold;color:var(--text);background:rgba(255,255,255,0.08);padding:4px 10px;border-radius:20px;">🔒 MODO ADMIN</span></div>
+  <div class="social-row" id="socialRow"></div>
+  <div class="footer-inst">
+    <div>Um novo tempo, um novo conceito de consultoria.</div>
+    <div class="footer">&copy; 2026 <strong id="brandFooter">CROMOS IT</strong> &middot; <span onclick="openAuthModal()" style="cursor:pointer;opacity:0.9;font-weight:bold;color:var(--text);background:rgba(255,255,255,0.08);padding:4px 10px;border-radius:20px;">🔒 MODO ADMIN</span></div>
+  </div>
 
 </div><!-- /page -->
   <div class="toast" id="toast"></div>
@@ -1964,13 +2016,26 @@ function iSVG(id) {
 // ════════════════════════════════════════════════════════════
 //  DADOS
 // ════════════════════════════════════════════════════════════
+let CATEGORIES = [
+  { id: 'cat_carreira',    title: 'Desenvolva sua carreira', order: 1, active: true },
+  { id: 'cat_empresas',    title: 'Soluções para empresas',  order: 2, active: true },
+  { id: 'cat_atendimento', title: '',                        order: 3, active: true },
+];
+
 let LINKS = [
-  {id:1, icon:'globe',   label:'Site Oficial',            sub:'cromosit.com.br',                          url:'https://cromosit.com.br',  iconImg:null},
-  {id:2, icon:'grad',    label:'Treinamentos e Mentorias', sub:'Cursos SAP exclusivos',                    url:'https://cromosit.com/',    iconImg:null},
-  {id:3, icon:'wa',      label:'WhatsApp',                 sub:'+55 41 9506-5028',                         url:'https://wa.me/554195065028?text=Ola%2C+vim+pelo+Instagram!', iconImg:null},
-  {id:4, icon:'yt',      label:'YouTube',                  sub:'@CromosIT',                                url:'https://www.youtube.com/@CromosIT', iconImg:null},
-  {id:5, icon:'linkedin',label:'LinkedIn',                 sub:'linkedin.com/company/cromosit',            url:'https://www.linkedin.com/company/cromosit', iconImg:null},
-  {id:6, icon:'fb',      label:'Facebook',                 sub:'facebook.com/cromosti',                    url:'https://www.facebook.com/cromosti/', iconImg:null},
+  {id:1, categoryId:'cat_carreira',    icon:'grad',   label:'CROMOS Academy',             sub:'Academias, cursos e especializações SAP',        url:'https://cromosit.com',                                       iconImg:null, order:1, active:true, featured:true,  tracking:true},
+  {id:2, categoryId:'cat_carreira',    icon:'target', label:'Diagnóstico de Carreira SAP',sub:'Descubra seu próximo passo profissional',        url:'https://wa.me/554195065028?text=CARREIRA%20BIO',             iconImg:null, order:2, active:true, featured:false, tracking:true},
+  {id:3, categoryId:'cat_carreira',    icon:'users',  label:'Comunidade SAP',             sub:'Conhecimento, networking e oportunidades',       url:'https://wa.me/554195065028?text=COMUNIDADE%20BIO',           iconImg:null, order:3, active:true, featured:false, tracking:true},
+  {id:4, categoryId:'cat_empresas',    icon:'brief',  label:'Consultoria SAP',            sub:'Consultoria, AMS e treinamentos In Company',     url:'https://cromosit.com.br',                                    iconImg:null, order:4, active:true, featured:false, tracking:true},
+  {id:5, categoryId:'cat_empresas',    icon:'search', label:'Hunting e Outsourcing SAP',  sub:'Especialistas para sua empresa e projetos',      url:'https://wa.me/554195065028?text=HUNTING%20BIO',              iconImg:null, order:5, active:true, featured:false, tracking:true},
+  {id:6, categoryId:'cat_atendimento', icon:'wa',     label:'Fale com um especialista',   sub:'Atendimento comercial personalizado',            url:'https://wa.me/554195065028?text=ATENDIMENTO%20BIO',          iconImg:null, order:6, active:true, featured:false, tracking:true},
+];
+
+let SOCIAL_LINKS = [
+  { id: 'ig', name: 'Instagram', url: 'https://www.instagram.com/cromosit/',       order: 1, active: true },
+  { id: 'in', name: 'LinkedIn',  url: 'https://www.linkedin.com/company/cromosit/', order: 2, active: true },
+  { id: 'yt', name: 'YouTube',   url: 'https://www.youtube.com/@cromosit',          order: 3, active: true },
+  { id: 'fb', name: 'Facebook',  url: 'https://www.facebook.com/cromosti/',         order: 4, active: false },
 ];
 
 let POSTS = [
@@ -2024,12 +2089,23 @@ const THEMES = {
 // ════════════════════════════════════════════════════════════
 function renderLinks() {
   const el = document.getElementById('linksList');
+  const adm = isAdmin();
   if (!LINKS.length) {
     el.innerHTML = '<p style="text-align:center;color:var(--text3);font-size:13px;padding:20px 0">Nenhum link. Clique em "+ Novo link" para adicionar.</p>';
+    renderSocials();
     return;
   }
-  el.innerHTML = LINKS.map(l => `
-    <a href="${l.url}" target="_blank" rel="noopener" class="link-card" draggable="false" data-id="${l.id}">
+
+  const cats = [...CATEGORIES].sort((a, b) => (a.order || 0) - (b.order || 0));
+  const renderedIds = new Set();
+  let html = '';
+
+  const renderCard = (l) => {
+    renderedIds.add(l.id);
+    const isActive = l.active !== false;
+    if (!isActive && !adm) return '';
+    return `
+    <a href="${l.url}" target="_blank" rel="noopener" class="link-card${l.featured ? ' featured' : ''}${!isActive ? ' inactive' : ''}" draggable="false" data-id="${l.id}">
       <div class="drag-handle" title="Arrastar para reordenar" onmousedown="event.preventDefault()">
         <svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
           <circle cx="5" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/>
@@ -2038,7 +2114,7 @@ function renderLinks() {
       </div>
       <div class="link-icon">${l.iconImg ? `<img src="${l.iconImg}" alt="">` : iSVG(l.icon)}</div>
       <div class="link-text">
-        <span class="link-label">${l.label}</span>
+        <span class="link-label">${l.label}${!isActive ? ' <small style="opacity:0.7">(Inativo)</small>' : ''}</span>
         ${l.sub ? `<span class="link-sub">${l.sub}</span>` : ''}
       </div>
       <span class="link-arrow">&#8250;</span>
@@ -2050,7 +2126,43 @@ function renderLinks() {
           <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
         </button>
       </div>
-    </a>`).join('');
+    </a>`;
+  };
+
+  cats.forEach(cat => {
+    if (cat.active === false && !adm) return;
+    const catLinks = LINKS.filter(l => l.categoryId === cat.id);
+    const visibleCards = catLinks.map(renderCard).join('');
+    if (!visibleCards && !adm) return;
+    html += `<div class="cat-group" data-cat="${cat.id}">
+      ${cat.title ? `<div class="cat-header"><span>${cat.title}</span></div>` : ''}
+      ${visibleCards}
+    </div>`;
+  });
+
+  const uncategorized = LINKS.filter(l => !renderedIds.has(l.id)).map(renderCard).join('');
+  if (uncategorized) {
+    html += `<div class="cat-group">${uncategorized}</div>`;
+  }
+
+  el.innerHTML = html;
+  renderSocials();
+}
+
+function renderSocials() {
+  const row = document.getElementById('socialRow');
+  if (!row) return;
+  const socialIcons = {
+    ig: '<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg>',
+    in: '<svg viewBox="0 0 24 24"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/></svg>',
+    yt: '<svg viewBox="0 0 24 24"><path d="M22.54 6.42a2.78 2.78 0 0 0-1.94-2C18.88 4 12 4 12 4s-6.88 0-8.6.46a2.78 2.78 0 0 0-1.94 2A29 29 0 0 0 1 11.75a29 29 0 0 0 .46 5.33A2.78 2.78 0 0 0 3.4 19c1.72.46 8.6.46 8.6.46s6.88 0 8.6-.46a2.78 2.78 0 0 0 1.94-2 29 29 0 0 0 .46-5.25 29 29 0 0 0-.46-5.33z"/><polygon points="9.75 15.02 15.5 11.75 9.75 8.48 9.75 15.02" fill="currentColor" stroke="none"/></svg>',
+    fb: '<svg viewBox="0 0 24 24"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>',
+  };
+  row.innerHTML = [...SOCIAL_LINKS]
+    .sort((a, b) => (a.order || 0) - (b.order || 0))
+    .filter(s => s.active && s.url && /^https?:\/\//i.test(s.url))
+    .map(s => `<a href="${s.url}" target="_blank" rel="noopener" class="social-btn" title="${s.name}" aria-label="${s.name}">${socialIcons[s.id] || iSVG('globe')}</a>`)
+    .join('');
 }
 
 // ════════════════════════════════════════════════════════════
@@ -2749,8 +2861,10 @@ function getStorageKey() {
 
 function buildDataSnapshot() {
   return {
-    links:     LINKS,
-    posts:     POSTS,
+    categories: CATEGORIES,
+    links:      LINKS,
+    socialLinks:SOCIAL_LINKS,
+    posts:      POSTS,
     brand1:    document.getElementById('brandText1')?.textContent || '',
     brand2:    document.getElementById('brandText2')?.textContent || '',
     customColor: currentCustomColor,
@@ -2848,6 +2962,8 @@ function applyData(data) {
   }
   _lastDataSnapshotStr = newStr;
 
+  if (data.categories && data.categories.length) { CATEGORIES = data.categories; }
+  if (data.socialLinks && data.socialLinks.length) { SOCIAL_LINKS = data.socialLinks; }
   if (data.links && data.links.length) { LINKS = data.links; renderLinks(); initDragDrop(); }
   if (data.posts && data.posts.length) { POSTS = data.posts; renderPosts(); }
   
